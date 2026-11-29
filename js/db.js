@@ -5,6 +5,10 @@
 export const TYPES = ['inf', 'cav', 'arc'];
 export const TYPE_NAMES = { inf: 'Infantry', cav: 'Cavalry', arc: 'Archer' };
 
+// Stats in the in-game order. Display order only: saved stats are keyed by name.
+export const STAT_KEYS = ['atk', 'def', 'let', 'hp'];
+export const STAT_NAMES = { atk: 'Attack', def: 'Defense', let: 'Lethality', hp: 'Health' };
+
 // Base Lethality = base Defense = 10 for every tier and type (C).
 export const BASE_LET = 10;
 export const BASE_DEF = 10;
