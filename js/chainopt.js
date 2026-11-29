@@ -16,7 +16,7 @@
 //  pool are used up across waves. shared = false (successive): everyone can rejoin each wave.
 //  Reinforcements on a template arrive before its wave, exactly as in runChain.
 import { prepareSide, simulate, perTroopStats, tierMix } from './engine.js';
-import { joinerSets, candidateSplits, buildGroups, selectGroups, candidateSide } from './solver.js';
+import { joinerSets, candidateSplits, buildGroupsAsync, selectGroups, candidateSide } from './solver.js';
 import { feasibleSplit, allocate, mixFromAlloc } from './army.js';
 import { addReinforcements, chainCap, troopNums } from './chain.js';
 import { compareKeys, rallyChainKey, rallyKey } from './objectives.js';
@@ -52,7 +52,7 @@ export async function optimizeChain({
     onProgress?.(p);
     await new Promise(r => setTimeout(r, 0));
     lastYield = performance.now();
-    stopped = !!shouldStop?.();
+    stopped ||= !!shouldStop?.();
   };
 
   // ---- 1. templates ----
@@ -73,21 +73,22 @@ export async function optimizeChain({
     W.push({ T, side, splits, ptBySplit, mixBySplit, ownMix, probeSplits, cacheKey: JSON.stringify([T.side, ownMix]), reinforce: troopNums(T.reinforceTroops) });
     await tick(0.02);
   }
-  const groupsFor = (w, sets, key) => {
+  const groupsFor = async (w, sets, key) => {
     const k = w.cacheKey + '|' + key;
     if (!cache.has(k)) {
-      cache.set(k, buildGroups({ side: w.side, role: 'rally', heroes, sets, presets: ['current'] }).groups
+      const built = await buildGroupsAsync({ side: w.side, role: 'rally', heroes, sets, presets: ['current'] }, () => tick(0.05));
+      cache.set(k, built.groups
         .map(g => ({ ...g, base: prepareSide(candidateSide(w.side, 'rally', 'current', g.set), heroes, { inf: 0, cav: 0, arc: 0 }, w.ownMix) })));
     }
     return cache.get(k);
   };
   // Joiner sets this state can still field. A group's other sets play out the same, so they
   // count too when the first one's players are already used.
-  const combosFor = (w, used) => {
+  const combosFor = async (w, used) => {
     const key = shared ? JSON.stringify(Object.entries(used).filter(([, n]) => n).sort()) : '';
     const k = `pick|${w.cacheKey}|${key}`;
     if (cache.has(k)) return cache.get(k);
-    let groups = groupsFor(w, allSets, '');
+    let groups = await groupsFor(w, allSets, '');
     if (shared && key !== '[]') {
       groups = groups.map(g => {
         const set = [g.set, ...g.variants, ...g.alts].find(s => !usedUp(s, used, pool));
@@ -96,7 +97,7 @@ export async function optimizeChain({
       if (!groups.length) { // too few players left for a full set: list what they can still form
         const left = pool.map(p => ({ ...p, count: Math.max(0, +p.count - (used[p.hero] || 0)) }));
         const sets = joinerSets(left, heroes);
-        groups = groupsFor(w, sets.length ? sets : [[]], key);
+        groups = await groupsFor(w, sets.length ? sets : [[]], key);
       }
     }
     const probe = g => w.probeSplits.map(sp => rallyKey(simulate({ ...g.base, troops: sp.n, pt: w.ptBySplit[w.splits.indexOf(sp)] }, D0, opts)));
@@ -116,7 +117,8 @@ export async function optimizeChain({
       if (total(st.d) === 0) { next.push({ ...st, plan: [...st.plan, { name: w.T.name, skipped: true }] }); continue; }
       const start = wi > 0 ? addReinforcements(st.d, w.reinforce, cap).troops : st.d;
       const cand = [];
-      const combos = combosFor(w, st.used);
+      const combos = await combosFor(w, st.used);
+      if (stopped) return [];
       for (let ci = 0; ci < combos.length; ci++) {
         const c = combos[ci];
         for (let k = 0; k < w.splits.length; k++) {

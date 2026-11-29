@@ -167,10 +167,13 @@ export const candidateSide = (side, role, preset, set) => fightSide({
 
 // Distinct joiner sets for one side, grouped by expected multipliers. Sets in a group play out
 // identically in expected mode. `variants` differ in their rolls, `alts` are the other sets.
-export function buildGroups({ side, role, heroes, sets, presets }) {
+// It's a generator that yields its progress, so callers can let the page redraw.
+function* groupSteps({ side, role, heroes, sets, presets }) {
+  let n = 0;
   const groups = new Map();
   const seen = new Set();
   for (const preset of presets) for (const set of sets) {
+    if (++n % 100 === 0) yield n / (presets.length * sets.length);
     const skills = buildSkills(candidateSide(side, role, preset, set), heroes);
     const chanceSig = JSON.stringify(skills.chance.map(c => [c.p, c.ops]).sort());
     const sig = preset + JSON.stringify(Object.entries(skills.fixed).filter(([, v]) => v).sort()) + chanceSig;
@@ -185,6 +188,15 @@ export function buildGroups({ side, role, heroes, sets, presets }) {
     if (g.set !== set && g.alts.length < 8) g.alts.push(set);
   }
   return { groups: [...groups.values()], distinct: seen.size };
+}
+export function buildGroups(args) {
+  const steps = groupSteps(args);
+  for (;;) { const r = steps.next(); if (r.done) return r.value; }
+}
+// pause(progress 0-1) is awaited between steps.
+export async function buildGroupsAsync(args, pause) {
+  const steps = groupSteps(args);
+  for (;;) { const r = steps.next(); if (r.done) return r.value; await pause(r.value); }
 }
 
 // Pareto layers of groups. Layer 1 = not dominated by any other group with the same trio.
@@ -273,8 +285,8 @@ export async function searchSide({
   await pause(0);
 
   // ---- 1. screen ----
-  const { groups, distinct } = buildGroups({ side, role, heroes, sets, presets });
-  await pause(0.05);
+  const { groups, distinct } = await buildGroupsAsync({ side, role, heroes, sets, presets }, p => pause(0.1 * p));
+  await pause(0.1);
   const ownMix = tierMix(side); // tier mix when no per-player allocation is given
   const mixes = new Map(), pts = new Map();
   const mixOf = sp => {
