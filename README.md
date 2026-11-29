@@ -6,7 +6,7 @@ leader trios, joiners and troop splits that beat a target.
 
 ```
 python3 scripts/serve.py 8765    # then open http://localhost:8765 (no-cache dev server)
-node test/anchor.test.js && node test/engine.test.js && node test/numfmt.test.js && node test/chain.test.js && node test/casualties.test.js && node test/chainopt.test.js && node test/army.test.js
+node test/anchor.test.js && node test/engine.test.js && node test/numfmt.test.js && node test/chain.test.js && node test/casualties.test.js && node test/chainopt.test.js && node test/army.test.js && node test/tiers.test.js
 ```
 
 ## Tabs
@@ -94,6 +94,23 @@ labelled "(Gen N: above server gen)", so nothing changes behind your back.
   own (bipartite matching).
 - **Use** assigns the chosen heroes to the players who own them and divides the troop mix across
   players within their caps (max-flow). Unused joiners become troops-only.
+
+## Who wins, and mixed troop tiers
+- **Winner:** the side with troops left when the other side reaches zero. Kingshot PvP fights run
+  until one army is gone, with no round cap or timeout (kingshotsim, confirmed from the engine).
+  Kills and trade ratio don't decide the battle. The search only uses trade ratio to rank
+  attempts that lose.
+- **Per-player tiers:** every player row has a tier for each troop type (blank = the side's
+  default tier in the Troop stats table). The search and the chain optimizer use the tier mix that
+  each troop split actually produces from who sends what.
+- **Mixed tiers** (header setting). Kingshot doesn't publish how several tiers of one troop type
+  fight, so you can pick and compare against your battle reports:
+  - *Blend* (default): one squad with troop-weighted average attack/defense per troop. Losses come
+    off every tier proportionally.
+  - *Strongest first*: tiers fight in batches, highest tier in front. Only the front batch attacks
+    (its own troop count feeds the army factor) and takes hits. Damage beyond it carries into the
+    next batch, converted by the defense ratio.
+  - *Weakest first*: the same, with the lowest tier in front.
 
 ## Number entry
 Number boxes accept K/M/B shorthand (`250k`, `1.5M`, `2B`) and separators (`1,200,000`).

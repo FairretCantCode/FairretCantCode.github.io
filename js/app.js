@@ -6,14 +6,14 @@ import { HERO_DB, HERO_STATS, describeSkill, getHero, isNoop } from './heroes-da
 import {
   perTroopStats, buildSkills, expectedOps, familyValues, skillMod,
   prepareSide, simulate, monteCarlo, sideTroops, countedJoiners,
-  effectiveStats, heroContribution, leaderHeroes, marchTroops, armyFactors,
+  effectiveStats, heroContribution, leaderHeroes, marchTroops, armyFactors, tierMix, rowTier,
 } from './engine.js';
 import { searchRallies, minCapacityToWin, winRate, ARCHETYPES } from './solver.js';
 import { recognize, parseReport } from './ocr.js';
 import { parseNum, formatQty } from './numfmt.js';
 import { prepareChain, runChain, chainMonteCarlo, remainingAfter } from './chain.js';
 import { optimizeChain } from './chainopt.js';
-import { armyLimits, feasibleSplit, allocate, rosterPool, matchHeroes, ratioToTroops, troopsToRatio, ownedHeroes } from './army.js';
+import { armyLimits, feasibleSplit, allocate, rosterPool, matchHeroes, ratioToTroops, troopsToRatio, ownedHeroes, mixFromAlloc } from './army.js';
 import { CASUALTY_PRESETS, DEFAULT_CASUALTY, splitCasualties, fightCasualties, calibrate } from './casualties.js';
 
 // ---------------- state ----------------
@@ -45,6 +45,7 @@ const defaultState = () => ({
   calib: { dead: '', severe: '', light: '' },
   fatigue: false,
   maxGen: 0, // 0 = all generations
+  tierMode: 'blend', // mixed tiers: 'blend' | 'strong' | 'weak'
   search: {
     capacity: '',
     step: 10,
@@ -183,10 +184,10 @@ function renderSide(key) {
         <label class="chk"><input type="radio" name="${key}-mode" data-bind="${key}.statMode" value="build" data-rerender="${key}" ${s.statMode === 'build' ? 'checked' : ''}> account only, so add leader hero stats &amp; gear</label>
       </div>
       <div class="tablewrap"><table>
-        <tr><th>Type</th><th>Tier</th><th class="num">Attack %</th><th class="num">Lethality %</th><th class="num">Defense %</th><th class="num">Health %</th><th class="num">Att / troop</th><th class="num">Def / troop</th></tr>
+        <tr><th>Type</th><th title="Used by any player who doesn't pick their own tier">Default tier</th><th class="num">Attack %</th><th class="num">Lethality %</th><th class="num">Defense %</th><th class="num">Health %</th><th class="num">Att / troop</th><th class="num">Def / troop</th></tr>
         ${TYPES.map(t => `<tr>
           <td>${tname(t)}</td>
-          <td><select data-bind="${key}.tiers.${t}">${opts(TIER_NAMES.map(n => [n, n]), s.tiers[t])}</select></td>
+          <td><select data-bind="${key}.tiers.${t}" data-rerender="${key}">${opts(TIER_NAMES.map(n => [n, n]), s.tiers[t])}</select></td>
           <td class="num">${numIn(`${key}.stats.${t}.atk`)}</td>
           <td class="num">${numIn(`${key}.stats.${t}.let`)}</td>
           <td class="num">${numIn(`${key}.stats.${t}.def`)}</td>
@@ -251,7 +252,10 @@ function troopRow(key, i) {
   const tail = i < 0 ? '<td></td><td></td></tr>'
     : `<td class="small"><span data-jstatus="${key}.${i}"></span> <span data-jcut="${key}.${i}" class="badge warn" hidden></span></td>
       <td><button class="icon danger" data-act="rmjoiner" data-key="${key}" data-i="${i}" title="Remove">✕</button></td></tr>`;
-  const hint = `<tr class="hintrow"><td></td><td colspan="3"></td><td colspan="4" class="small muted mono" data-hint="${key}.${i}"></td><td colspan="2"></td></tr>`;
+  // Tier each player sends per type ('' = the side's default tier from the Troop stats table).
+  const tierPath = i < 0 ? `${key}.leaderTiers` : `${key}.joiners.${i}.tiers`;
+  const tierSel = t => { const cur = getPath(`${tierPath}.${t}`) || ''; return `<select class="tiersel t-${t}" data-bind="${tierPath}.${t}" title="${TYPE_NAMES[t]} tier this player sends">${opts([['', `${s.tiers[t]} (def)`], ...TIER_NAMES.map(n => [n, n])], cur)}</select>`; };
+  const hint = `<tr class="hintrow"><td></td><td colspan="3" class="small muted mono" data-hint="${key}.${i}"></td>${TYPES.map(t => `<td class="num">${tierSel(t)}</td>`).join('')}<td></td><td colspan="2"></td></tr>`;
   let avail = '';
   if (s.showAvail) {
     const av = getPath(P.avail) || {};
@@ -330,7 +334,8 @@ function refreshSide(key) {
   if (!el.innerHTML) return;
   const pt = perTroopStats(s);
   for (const t of TYPES) {
-    $(`[data-pt="${key}.${t}.att"]`, el).textContent = fmt(pt[t].att, 1);
+    const mixTxt = Object.keys(pt[t].mix).length > 1 || !pt[t].mix[s.tiers[t]] ? Object.entries(pt[t].mix).sort((a, b) => b[1] - a[1]).map(([tier, f]) => `${tier} ${fmt(f * 100, 0)}%`).join(' · ') : '';
+    $(`[data-pt="${key}.${t}.att"]`, el).innerHTML = fmt(pt[t].att, 1) + (mixTxt ? `<div class="small muted">${mixTxt}</div>` : '');
     $(`[data-pt="${key}.${t}.def"]`, el).textContent = fmt(pt[t].def, 1);
   }
   refreshHints(key);
@@ -446,17 +451,20 @@ function refreshAndKeepOcr(key) {
 }
 
 // ---------------- simulate ----------------
-function simOpts() { return { fatigue: state.fatigue }; }
+function simOpts() { return { fatigue: state.fatigue, tierMode: state.tierMode || 'blend' }; }
 function armyCard(r) {
   const af = armyFactors(r.start[0], r.start[1]);
   const mA = marchTroops(state.attacker), mD = marchTroops(state.target);
-  const row = (label, n, f) => `<tr><td>${label}</td>${TYPES.map(t => `<td class="num">${fmt(n[t])}<div class="small muted">AF ${fmt(f[t])}</div></td>`).join('')}<td class="num"><b>${fmt(sum(n))}</b></td></tr>`;
+  const mixOf = side => perTroopStats(side);
+  const mixLine = (pt, t) => Object.entries(pt[t].mix).sort((a, b) => b[1] - a[1]).map(([tier, fr]) => `${tier} ${fmt(fr * 100, 0)}%`).join(' · ');
+  const ptA = mixOf(state.attacker), ptD = mixOf(state.target);
+  const row = (label, n, f, pt) => `<tr><td>${label}</td>${TYPES.map(t => `<td class="num">${fmt(n[t])}<div class="small muted">AF ${fmt(f[t])}</div>${n[t] ? `<div class="small muted">${mixLine(pt, t)}</div>` : ''}</td>`).join('')}<td class="num"><b>${fmt(sum(n))}</b></td></tr>`;
   return `<div class="card wide">
     <h2>Army count</h2>
     <table>
       <tr><th></th>${TYPES.map(t => `<th class="num">${tname(t)}</th>`).join('')}<th class="num">Total</th></tr>
-      ${row('Your rally', r.start[0], af.att)}
-      ${row('Target', r.start[1], af.def)}
+      ${row('Your rally', r.start[0], af.att, ptA)}
+      ${row('Target', r.start[1], af.def, ptD)}
     </table>
     <p class="small">armyMin = min(${fmt(sum(r.start[0]))}, ${fmt(sum(r.start[1]))}) = <b class="mono">${fmt(af.armyMin)}</b>, fixed at fight start. Each squad's round-0 army factor (AF) = √(squad × armyMin).
       ${mA.rejected > 0 ? `<br><span class="danger">${fmt(mA.rejected)} of your troops are over the rally cap and don't march.</span>` : ''}
@@ -622,6 +630,7 @@ async function runSearch() {
   if (roster && !pool.length) { toast('None of your joiners has a hero: pick heroes or tick "heroes they can bring" under Availability'); return; }
   const setOk = roster ? set => matchHeroes(set.filter(h => !isNoop(getHero(H, h))), joinersR) != null : null;
   const splitOk = S.useActual ? n => feasibleSplit(n, actual.rows) : null;
+  const mixForSplit = S.useActual ? n => { const al = allocate(n, actual.rows); return al ? mixFromAlloc(al, state.attacker) : null; } : null;
   searching = true;
   const prog = $('#search-prog'); prog.style.display = 'block';
   const bar = $('div', prog);
@@ -629,7 +638,7 @@ async function runSearch() {
   const t0 = performance.now();
   const out = await searchRallies({
     attacker: state.attacker, defenderPrepared: D, heroes: H, pool, capacity, step: +S.step,
-    limits, presets: uniq, splitOk, setOk, opts: simOpts(), onProgress: p => { bar.style.width = (p * 100) + '%'; },
+    limits, presets: uniq, splitOk, setOk, mixForSplit, opts: simOpts(), onProgress: p => { bar.style.width = (p * 100) + '%'; },
   });
   searching = false;
   $('[data-act="search"]').disabled = false;
@@ -759,7 +768,14 @@ def_per_troop = 10 × (1+def%) × base_hp × (1+hp%) / 100
 type_bonus    = 1.10 when Inf→Cav, Cav→Arc, Arc→Inf (damage only)
 SkillMod      = (DamageUp × OppDefenseDown) / (OppDamageDown × DefenseUp)
                 each family = ∏ over op codes (1 + Σ same-op values / 100)
-fatigue       = 1 − round × 0.0001   (speculative, toggle in header)</pre>
+fatigue       = 1 − round × 0.0001   (speculative, toggle in header)
+
+winner        = the side that still has troops when the other reaches 0
+                (no round cap or timeout in PvP; kills / trade ratio don't decide it)
+mixed tiers   = header setting (not published by Kingshot — compare with your reports):
+                Blend: one squad, troop-weighted average att/def, losses spread proportionally
+                Strongest / Weakest first: tiers fight in batches; only the front batch attacks
+                (its own count feeds the army factor) and takes hits; excess damage carries over</pre>
       <p class="small muted">Source: <a href="https://kingshotsim.com/damage-formula" target="_blank" rel="noopener">kingshotsim.com</a> (damage formula, SkillMod, stat bonuses, rally &amp; troops). Regression anchor: 40,233 T10.1 Inf (+293.66% atk, +251.82% let) vs def 2,557.9, armyMin 78,872, SkillMod 1.26 → <b>189</b> deaths.</p>
     </div>
     <div class="card">
@@ -907,9 +923,9 @@ function refreshCasualties() {
 let searchTarget = null; // { label, troops }: search against what's left after a wave
 const clone = o => JSON.parse(JSON.stringify(o));
 const snapshot = side => { const c = clone(side); delete c.name; return c; };
-function addWave(side, troops = marchTroops(side).n) {
+function addWave(side, troops = marchTroops(side).n, mix = tierMix(side)) {
   const W = state.chain.waves;
-  W.push({ name: `Wave ${W.length + 1}`, side, troops: { ...troops }, reinforceTroops: { inf: '', cav: '', arc: '' } });
+  W.push({ name: `Wave ${W.length + 1}`, side, troops: { ...troops }, reinforceTroops: { inf: '', cav: '', arc: '' }, mix });
   save();
   if (current === 'chain') renderChain();
   toast(`Added wave ${W.length} (${trioNames(side)}, ${fmt(sum(troops))} troops)`);
@@ -917,7 +933,9 @@ function addWave(side, troops = marchTroops(side).n) {
 function addWaveFromResult(i) {
   const x = lastSearch.results[i];
   const side = snapshot({ ...state.attacker, leaderPreset: presetOf(x.preset), joiners: x.joiners.map((h, k) => ({ player: '', hero: h, level: x.level[k] || 5, troops: { inf: 0, cav: 0, arc: 0 } })) });
-  addWave(side, x.split.n);
+  // Keep the tier mix the search used (who sends what) for this wave.
+  const al = state.search.useActual ? allocate(x.split.n, actualArmy().rows) : null;
+  addWave(side, x.split.n, al ? mixFromAlloc(al, state.attacker) : tierMix(state.attacker));
 }
 const joinerNames = side => countedJoiners(side.joiners || []).map(j => j.hero).join(', ') || 'no joiners';
 
@@ -1090,7 +1108,7 @@ async function runChainOpt() {
 const planWaves = p => p.plan.filter(w => !w.skipped).map(w => ({
   name: w.name,
   side: { ...clone(w.side), joiners: w.joiners.map((h, i) => ({ player: '', hero: h, level: w.level[i] || 5, troops: { inf: 0, cav: 0, arc: 0 } })) },
-  troops: { ...w.split.n }, reinforceTroops: { inf: '', cav: '', arc: '' },
+  troops: { ...w.split.n }, reinforceTroops: { inf: '', cav: '', arc: '' }, mix: w.mix || null,
 }));
 
 function planHtml() {
@@ -1216,7 +1234,7 @@ document.addEventListener('click', e => {
   if (act === 'rmwave') { state.chain.waves.splice(+a.dataset.i, 1); save(); renderChain(); }
   if (act === 'upwave') { const i = +a.dataset.i, W = state.chain.waves; if (i > 0) { [W[i - 1], W[i]] = [W[i], W[i - 1]]; save(); renderChain(); } }
   if (act === 'loadwave' && confirm('Replace the setup on "Your rally" with this wave? (Add it as a wave first if you want to keep it.)')) { state.attacker = clone(state.chain.waves[+a.dataset.i].side); syncRatio('attacker'); save(); renderSide('attacker'); show('attacker'); toast('Loaded into "Your rally". Edit it, then use "Update from Your rally" on the chain.'); }
-  if (act === 'updwave') { const w = state.chain.waves[+a.dataset.i]; w.side = snapshot(state.attacker); w.troops = { ...marchTroops(state.attacker).n }; save(); renderChain(); toast('Wave updated from "Your rally"'); }
+  if (act === 'updwave') { const w = state.chain.waves[+a.dataset.i]; w.side = snapshot(state.attacker); w.troops = { ...marchTroops(state.attacker).n }; w.mix = tierMix(state.attacker); save(); renderChain(); toast('Wave updated from "Your rally"'); }
   if (act === 'findnext') findNext(+a.dataset.k);
   if (act === 'calib') { const cal = calibrate(state.calib); if (!cal) { toast('Enter the dead / injured numbers first'); } else { state.casualty.type = 'custom'; state.casualty[a.dataset.to === 'att' ? 'attDeadPct' : 'defDeadPct'] = cal.deadPct; state.casualty.lightPct = cal.lightPct; save(); renderSim(); toast(`Set ${a.dataset.to === 'att' ? 'attacker' : 'defender'} dead ${cal.deadPct}% · lightly injured ${cal.lightPct}%`); } }
   if (act === 'optchain') runChainOpt();
@@ -1241,6 +1259,12 @@ document.addEventListener('paste', e => {
 
 $('#opt-gen').innerHTML = opts([[0, 'All'], ...Array.from({ length: MAX_GEN }, (_, i) => [i + 1, `Gen ${i + 1}`])], state.maxGen);
 $('#opt-gen').addEventListener('change', e => { state.maxGen = +e.target.value; save(); lastSearch = null; chainPlans = null; renderAll(); if (current === 'chain') renderChain(); toast(state.maxGen ? `Showing heroes up to Gen ${state.maxGen}` : 'Showing all generations'); });
+$('#opt-tiermode').value = state.tierMode || 'blend';
+$('#opt-tiermode').addEventListener('change', e => {
+  state.tierMode = e.target.value; save(); lastSearch = null; chainPlans = null;
+  if (current === 'sim') renderSim(); if (current === 'chain') renderChain(); if (current === 'search') { renderSearch(); }
+  toast({ blend: 'Mixed tiers fight as one blended squad', strong: 'Highest tier fights first, then the next batch', weak: 'Lowest tier fights first, then the next batch' }[state.tierMode]);
+});
 $('#opt-fatigue').checked = state.fatigue;
 $('#opt-fatigue').addEventListener('change', e => { state.fatigue = e.target.checked; save(); if (current === 'sim') renderSim(); });
 $('#btn-reset').addEventListener('click', () => { if (confirm('Reset all inputs to defaults?')) { state = defaultState(); save(); lastSearch = null; renderAll(); } });

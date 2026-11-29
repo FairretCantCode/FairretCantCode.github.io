@@ -19,7 +19,8 @@ export function prepareChain({ defender, waves, heroes }) {
   const W = waves.map(w => {
     const troops = { inf: num(w.troops?.inf), cav: num(w.troops?.cav), arc: num(w.troops?.arc) };
     const reinforce = { inf: num(w.reinforceTroops?.inf), cav: num(w.reinforceTroops?.cav), arc: num(w.reinforceTroops?.arc) };
-    return { name: w.name, A: prepareSide(w.side, heroes, troops), reinforce };
+    // w.mix (optional): tier mix saved by the optimizer / search for this wave's troops.
+    return { name: w.name, A: prepareSide(w.side, heroes, troops, w.mix || undefined), reinforce };
   });
   return { D0, cap, W };
 }

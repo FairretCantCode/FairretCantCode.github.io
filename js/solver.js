@@ -1,6 +1,6 @@
 // Rally search: which leader trio + joiner set + troop split beats a target.
 import { TYPES, MAX_COUNTED_JOINERS } from './db.js';
-import { prepareSide, simulate, monteCarlo } from './engine.js';
+import { prepareSide, simulate, monteCarlo, perTroopStats } from './engine.js';
 import { getHero, isNoop } from './heroes-data.js';
 
 // All multisets of up to `k` joiners from pool, respecting how many players have each hero.
@@ -81,7 +81,7 @@ export function screenScore(r) {
 // Joiner sets with identical skill effects (e.g. Chenko vs Yeonwoo) are simulated once.
 // splitOk(n): optional extra check that a split can really be sent (per-joiner caps).
 // setOk(set): optional extra check on a joiner set (e.g. one hero per player).
-export async function searchRallies({ attacker, defenderPrepared, heroes, pool, capacity, step, limits, presets, opts, onProgress, topN = 30, keep = 25, splitOk, setOk }) {
+export async function searchRallies({ attacker, defenderPrepared, heroes, pool, capacity, step, limits, presets, opts, onProgress, topN = 30, keep = 25, splitOk, setOk, mixForSplit }) {
   const sets = joinerSets(pool, heroes).filter(set => !setOk || setOk(set.map(s => s.hero)));
   if (sets.length === 0) sets.push([]);
   const splits = troopSplits(capacity, step, limits).filter(sp => !splitOk || splitOk(sp.n));
@@ -108,6 +108,18 @@ export async function searchRallies({ attacker, defenderPrepared, heroes, pool, 
     combos.push({ preset, set, base });
   }
 
+  // Per-player tiers: a split's tier mix depends on who sends what, so per-troop stats are
+  // computed per (trio, split) when mixForSplit is given, and cached.
+  const ptCache = new Map();
+  const withPt = (c, sp) => {
+    if (!mixForSplit) return { ...c.base, troops: sp.n };
+    const k = c.preset + '|' + sp.n.inf + '|' + sp.n.cav + '|' + sp.n.arc;
+    if (!ptCache.has(k)) {
+      const mix = mixForSplit(sp.n);
+      ptCache.set(k, mix ? perTroopStats({ ...attacker, leaderPreset: c.preset === 'current' ? attacker.leaderPreset : c.preset }, mix) : c.base.pt);
+    }
+    return { ...c.base, troops: sp.n, pt: ptCache.get(k) };
+  };
   // Big pools: screen on the balanced probe only to keep the search interactive.
   if (combos.length > 3000) probes.splice(0, probes.length, probes[0]);
   const totalWork = combos.length * probes.length + Math.min(keep, combos.length) * splits.length;
@@ -123,7 +135,7 @@ export async function searchRallies({ attacker, defenderPrepared, heroes, pool, 
   // Stage 1
   for (const c of combos) {
     c.s1 = 0;
-    for (const sp of probes) { c.s1 += screenScore(simulate({ ...c.base, troops: sp.n }, defenderPrepared, opts)); done++; }
+    for (const sp of probes) { c.s1 += screenScore(simulate(withPt(c, sp), defenderPrepared, opts)); done++; }
     await tick();
   }
   combos.sort((x, y) => y.s1 - x.s1);
@@ -134,7 +146,7 @@ export async function searchRallies({ attacker, defenderPrepared, heroes, pool, 
   const bestByArch = {};
   for (const c of finalists) {
     for (const sp of splits) {
-      const r = simulate({ ...c.base, troops: sp.n }, defenderPrepared, opts);
+      const r = simulate(withPt(c, sp), defenderPrepared, opts);
       const entry = { preset: c.preset, joiners: c.set.map(s => s.hero), level: c.set.map(s => s.level), split: sp, r, score: score(r) };
       results.push(entry);
       const arch = archetype(sp.pct);

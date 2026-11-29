@@ -3,7 +3,7 @@
 //            × type_bonus × SkillMod × fatigue_factor / 100
 //   deaths = ceil(damage)
 import {
-  TYPES, TROOP_TIERS, BASE_LET, BASE_DEF, COUNTERS, TYPE_BONUS, TARGET_ORDER,
+  TYPES, TROOP_TIERS, TIER_NAMES, BASE_LET, BASE_DEF, COUNTERS, TYPE_BONUS, TARGET_ORDER,
   CAV_BYPASS_CHANCE, ARC_VOLLEY_CHANCE, FATIGUE_PER_ROUND, OPS, FAMILIES,
   MAX_SKILL_LEVEL, MAX_COUNTED_JOINERS, TERRITORY_BONUS, LEADER_PRESETS,
 } from './db.js';
@@ -75,18 +75,48 @@ export function effectiveStats(side) {
   return out;
 }
 
-export function perTroopStats(side) {
+// Tier a row sends for each type: the row's own pick, else the side's default tier.
+export const rowTier = (side, row, t) => (row?.tiers?.[t] && TROOP_TIERS[row.tiers[t]]) ? row.tiers[t] : side.tiers[t];
+
+// Troops per tier for each type, counting only troops that actually march (rally cap applied).
+// Leader = row 0, joiners follow. Returns { inf: { T10: 5000, T9: 2000 }, cav: {...}, arc: {...} }.
+export function tierMix(side) {
+  const m = marchTroops(side);
+  const rows = [{ tiers: side.leaderTiers }, ...(side.joiners || [])];
+  const mix = { inf: {}, cav: {}, arc: {} };
+  m.accepted.forEach((got, i) => {
+    for (const t of TYPES) if (got[t] > 0) {
+      const tier = rowTier(side, rows[i], t);
+      mix[t][tier] = (mix[t][tier] || 0) + got[t];
+    }
+  });
+  return mix;
+}
+
+// Per-troop attack and defense for each type. A type made of several tiers fights with the
+// troop-weighted average of each tier's per-troop values (assumption: losses come off every tier
+// proportionally, so the mix and these averages stay constant through the fight).
+// `mix` only matters as proportions; types with no troops use the side's default tier.
+export function perTroopStats(side, mix = tierMix(side)) {
   const out = {};
   const eff = effectiveStats(side);
   for (const t of TYPES) {
-    const base = TROOP_TIERS[side.tiers[t]][t];
     const s = eff[t];
     let atk = s.atk, def = s.def;
     if (side.territory) { atk = territory(atk); def = territory(def); }
-    out[t] = {
-      att: attPerTroop(base.atk, atk, s.let),
-      def: defPerTroop(base.hp, def, s.hp),
-    };
+    const parts = Object.entries(mix?.[t] || {}).filter(([tier, c]) => c > 0 && TROOP_TIERS[tier]);
+    if (!parts.length) parts.push([side.tiers[t], 1]);
+    const tot = parts.reduce((a, [, c]) => a + c, 0);
+    let att = 0, dfn = 0;
+    const tiers = [];
+    for (const [tier, c] of parts) {
+      const base = TROOP_TIERS[tier][t];
+      const a = attPerTroop(base.atk, atk, s.let), d = defPerTroop(base.hp, def, s.hp);
+      att += a * c / tot;
+      dfn += d * c / tot;
+      tiers.push({ tier, att: a, def: d, frac: c / tot });
+    }
+    out[t] = { att, def: dfn, tiers, mix: Object.fromEntries(parts.map(([tier, c]) => [tier, c / tot])) };
   }
   return out;
 }
@@ -216,12 +246,14 @@ export function armyFactors(A, D) {
 }
 
 // Prepare a side for simulation (cache stats and skills).
-export function prepareSide(side, heroes, troopsOverride) {
+// troopsOverride: troop totals to fight with (search / chain). Their tier mix defaults to the
+// proportions of the side's rows; pass `mix` to set it exactly (e.g. from a per-player allocation).
+export function prepareSide(side, heroes, troopsOverride, mix) {
   const skills = buildSkills(side, heroes);
   const ops = expectedOps(skills);
   return {
     troops: troopsOverride || sideTroops(side),
-    pt: perTroopStats(side),
+    pt: perTroopStats(side, mix || tierMix(side)),
     skills,
     expFam: familyValues(ops),
     expTypeFam: typeFamilies(ops),
@@ -229,10 +261,35 @@ export function prepareSide(side, heroes, troopsOverride) {
 }
 
 // Simulate a full fight. mode: 'expected' (deterministic averages) or 'mc' (random rolls).
-export function simulate(A, D, { mode = 'expected', fatigue = false, maxRounds = 2000, rng = Math.random, log = false } = {}) {
+// tierMode — how a troop type made of several tiers fights (not published by Kingshot):
+//   'blend'  (default) all tiers fight as one squad with troop-weighted average att/def;
+//            losses come off every tier proportionally.
+//   'strong' highest tier fights first: only the front batch attacks (its own troop count
+//            feeds the army factor) and takes hits; damage beyond it carries into the next
+//            batch (converted by the defense ratio). 'weak' = lowest tier in front.
+export function simulate(A, D, { mode = 'expected', fatigue = false, maxRounds = 2000, rng = Math.random, log = false, tierMode = 'blend' } = {}) {
+  const P = [A, D];
+  const order = t => TIER_NAMES.indexOf(t);
+  const batchesFor = (side, troops) => {
+    const b = {};
+    for (const t of TYPES) {
+      const pt = side.pt[t];
+      const list = tierMode === 'blend' || !pt.tiers || pt.tiers.length < 2 ? null
+        : [...pt.tiers].sort((x, y) => (order(y.tier) - order(x.tier)) * (tierMode === 'weak' ? -1 : 1));
+      if (!list) { b[t] = [{ tier: null, att: pt.att, def: pt.def, n: troops[t] || 0 }]; continue; }
+      let left = troops[t] || 0;
+      b[t] = list.map((x, i) => {
+        const c = i === list.length - 1 ? left : Math.round((troops[t] || 0) * x.frac);
+        left -= c;
+        return { tier: x.tier, att: x.att, def: x.def, n: Math.max(0, c) };
+      });
+    }
+    return b;
+  };
+  const B = [batchesFor(A, A.troops), batchesFor(D, D.troops)];
+  const frontBatch = (s, t) => B[s][t].find(x => x.n > 0);
   const n = [{ ...A.troops }, { ...D.troops }];
   const start = [{ ...A.troops }, { ...D.troops }];
-  const P = [A, D];
   const armyMin = Math.min(total(n[0]), total(n[1]));
   const history = [];
   let round = 0;
@@ -256,11 +313,12 @@ export function simulate(A, D, { mode = 'expected', fatigue = false, maxRounds =
       const e = 1 - s;
       const front = TARGET_ORDER.find(t => n[e][t] > 0);
       for (const t of TYPES) {
-        const squad = n[s][t];
-        if (squad <= 0) continue;
+        const act = frontBatch(s, t);
+        if (!act) continue;
+        const squad = act.n;
         const hit = (tt, frac, mult) => {
           const d = roundDamage({
-            squad, armyMin, att: P[s].pt[t].att, def: P[e].pt[tt].def,
+            squad, armyMin, att: act.att, def: frontBatch(e, tt).def,
             counter: COUNTERS[t] === tt, skill: off[s][t] / dfn[e][tt], fatigue: fat,
           }) * frac * mult;
           const k = Math.ceil(d);
@@ -275,7 +333,20 @@ export function simulate(A, D, { mode = 'expected', fatigue = false, maxRounds =
         } else hit(front, 1, mult);
       }
     }
-    for (let s = 0; s < 2; s++) for (const t of TYPES) n[s][t] = Math.max(0, n[s][t] - deaths[s][t]);
+    // Deaths were counted against each type's front batch; spill the excess into later batches.
+    for (let s = 0; s < 2; s++) for (const t of TYPES) {
+      let k = deaths[s][t];
+      const bs = B[s][t];
+      for (let i = 0; i < bs.length && k > 0; i++) {
+        const b = bs[i];
+        if (b.n <= 0) continue;
+        const take = Math.min(b.n, k);
+        b.n -= take; k -= take;
+        const nx = bs.slice(i + 1).find(x => x.n > 0);
+        if (k > 0 && nx) k = Math.ceil(k * b.def / nx.def);
+      }
+      n[s][t] = bs.reduce((a, b) => a + b.n, 0);
+    }
     if (rlog) { rlog.after = [{ ...n[0] }, { ...n[1] }]; history.push(rlog); }
     round++;
   }
@@ -285,6 +356,7 @@ export function simulate(A, D, { mode = 'expected', fatigue = false, maxRounds =
   const lost = [total(start[0]) - ta, total(start[1]) - td];
   return {
     winner, rounds: round, remaining: [{ ...n[0] }, { ...n[1] }], start, lost,
+    remainingTiers: B.map(side => Object.fromEntries(TYPES.map(t => [t, side[t].filter(b => b.tier).map(b => ({ tier: b.tier, n: b.n }))]))),
     trade: lost[0] > 0 ? lost[1] / lost[0] : Infinity,
     skillMod: [skillMod(A.expFam, D.expFam), skillMod(D.expFam, A.expFam)],
     history,

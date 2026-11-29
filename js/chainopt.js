@@ -13,9 +13,9 @@
 //  shared = true (double rally): a player can only be in one wave, so joiner counts from the
 //  pool are used up across waves. shared = false (successive): everyone can rejoin each wave.
 import { TYPES } from './db.js';
-import { prepareSide, simulate } from './engine.js';
+import { prepareSide, simulate, perTroopStats } from './engine.js';
 import { joinerSets, troopSplits, screenScore } from './solver.js';
-import { feasibleSplit } from './army.js';
+import { feasibleSplit, allocate, mixFromAlloc } from './army.js';
 
 const total = n => n.inf + n.cav + n.arc;
 const sigOf = base => JSON.stringify(Object.entries(base.skills.fixed).filter(([, v]) => v).sort()) + JSON.stringify(base.skills.chance.map(c => [c.p, c.ops]).sort());
@@ -64,13 +64,16 @@ export async function optimizeChain({
       cache.set(key, combos);
     }
     // Keep extra candidates when players are used up across waves, so later waves have options.
-    W.push({ T, splits, combos: cache.get(key).slice(0, shared ? topCombos * 3 : topCombos) });
+    // Per-player tiers: with availability rows, each split's tier mix comes from who sends what.
+    const mixBySplit = T.rows ? splits.map(sp => { const al = allocate(sp.n, T.rows); return al ? mixFromAlloc(al, T.side) : null; }) : null;
+    const ptBySplit = mixBySplit ? mixBySplit.map(m => m ? perTroopStats(T.side, m) : null) : null;
+    W.push({ T, splits, ptBySplit, mixBySplit, combos: cache.get(key).slice(0, shared ? topCombos * 3 : topCombos) });
   }
 
   // ---- 2. beam search over waves ----
   let states = [{ d: { ...D0.troops }, used: {}, lostA: 0, plan: [] }];
   for (let wi = 0; wi < W.length; wi++) {
-    const { T, splits, combos } = W[wi];
+    const { T, splits, combos, ptBySplit, mixBySplit } = W[wi];
     const next = [];
     for (let si = 0; si < states.length; si++) {
       const st = states[si];
@@ -84,13 +87,15 @@ export async function optimizeChain({
           if (Object.entries(need).some(([h, n]) => (st.used[h] || 0) + n > (pool.find(p => p.hero === h)?.count || 0))) continue;
         }
         if (++tried > topCombos) break;
-        for (const sp of splits) {
-          const r = simulate({ ...c.base, troops: sp.n }, { ...D0, troops: st.d }, opts);
+        for (let k = 0; k < splits.length; k++) {
+          const sp = splits[k];
+          const A = ptBySplit?.[k] ? { ...c.base, troops: sp.n, pt: ptBySplit[k] } : { ...c.base, troops: sp.n };
+          const r = simulate(A, { ...D0, troops: st.d }, opts);
           const used = { ...st.used };
           if (shared) for (const s of c.set) used[s.hero] = (used[s.hero] || 0) + 1;
           cand.push({
             d: { ...r.remaining[1] }, used, lostA: st.lostA + r.lost[0],
-            plan: [...st.plan, { name: T.name, side: T.side, joiners: c.set.map(s => s.hero), level: c.set.map(s => s.level), split: sp, r, defStart: { ...st.d } }],
+            plan: [...st.plan, { name: T.name, side: T.side, joiners: c.set.map(s => s.hero), level: c.set.map(s => s.level), split: sp, r, defStart: { ...st.d }, mix: mixBySplit?.[k] || null }],
           });
         }
         await tick(0.3 + 0.7 * (wi + (si + tried / topCombos) / states.length) / W.length);
