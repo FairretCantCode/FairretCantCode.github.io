@@ -1,6 +1,6 @@
 // Simulate tab: one fight, seen from this job's side. armyCard, casualtyCard and
 // refreshCasualties were moved from app.js.
-import { TYPES, COUNTERS } from '../db.js';
+import { TYPES, COUNTERS, tierLabel } from '../db.js';
 import { prepareSide, simulate, monteCarlo, perTroopStats, marchTroops, armyFactors } from '../engine.js';
 import { CASUALTY_PRESETS, fightCasualties, calibrate } from '../casualties.js';
 import { fightSide } from '../roles.js';
@@ -27,7 +27,7 @@ function armyCard(r, F) {
   const af = armyFactors(r.start[0], r.start[1]);
   const mA = marchTroops(F.attacker), mD = marchTroops(F.target);
   const mixOf = side => perTroopStats(side);
-  const mixLine = (pt, t) => Object.entries(pt[t].mix).sort((a, b) => b[1] - a[1]).map(([tier, fr]) => `${tier} ${fmt(fr * 100, 0)}%`).join(' · ');
+  const mixLine = (pt, t) => Object.entries(pt[t].mix).sort((a, b) => b[1] - a[1]).map(([tier, fr]) => `${tierLabel(tier)} ${fmt(fr * 100, 0)}%`).join(' · ');
   const ptA = mixOf(F.attacker), ptD = mixOf(F.target);
   const row = (label, n, f, pt) => `<tr><td>${label}</td>${TYPES.map(t => `<td class="num">${fmt(n[t])}<div class="small muted">AF ${fmt(f[t])}</div>${n[t] ? `<div class="small muted">${mixLine(pt, t)}</div>` : ''}</td>`).join('')}<td class="num"><b>${fmt(sum(n))}</b></td></tr>`;
   return `<div class="card wide">

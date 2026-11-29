@@ -3,11 +3,11 @@
 //            × type_bonus × SkillMod × fatigue_factor / 100
 //   deaths = ceil(damage)
 import {
-  TYPES, TROOP_TIERS, TIER_NAMES, BASE_LET, BASE_DEF, COUNTERS, TYPE_BONUS, TARGET_ORDER,
+  TYPES, tierStats, canonTier, tierRank, tgSkill, tgStatBonus, BASE_LET, BASE_DEF, COUNTERS, TYPE_BONUS, TARGET_ORDER,
   CAV_BYPASS_CHANCE, ARC_VOLLEY_CHANCE, FATIGUE_PER_ROUND, OPS, FAMILIES,
   MAX_SKILL_LEVEL, MAX_COUNTED_JOINERS, TERRITORY_BONUS, LEADER_PRESETS,
 } from './db.js';
-import { HERO_STATS, getHero } from './heroes-data.js';
+import { HERO_STATS, WIDGETS, getHero, widgetStats, widgetStep } from './heroes-data.js';
 
 // ---------- per-troop stats ----------
 export function attPerTroop(baseAtk, atkPct, letPct) {
@@ -32,6 +32,8 @@ export function leaderHeroes(side) {
 // Hero contribution to the visible stat bonuses of the leader's own troop class:
 //   Expedition Attack/Defense % (hero stars) + exclusive gear Lethality/Health % + hero gear.
 // Values come from side.heroOver[hero] (user edits) falling back to HERO_STATS (max star / max level).
+// The gear part follows the slot's widget level (0 = nothing). Without a level (kingshotsim preset,
+// or a side object that never set one) it's the level-10 value. heroOver always wins.
 // Hero gear (side.heroGear[slot]) belongs to the slot, so it stays when the hero is swapped.
 export function heroContribution(side, t, heroName = leaderHeroes(side)[t]) {
   const c = { atk: 0, def: 0, let: 0, hp: 0 };
@@ -42,10 +44,14 @@ export function heroContribution(side, t, heroName = leaderHeroes(side)[t]) {
   const o = side.heroOver?.[heroName] || {};
   const exp = num(o.exp, d.exp);
   c.atk += exp; c.def += exp;
-  c.let += num(o.exclLet, d.excl.let);
-  c.hp += num(o.exclHp, d.excl.hp);
+  const L = side.leaders?.[t];
+  const lvl = !hasPreset(side) && L?.hero === heroName ? L.widget : null;
+  const excl = lvl == null ? d.excl : widgetStats(heroName, lvl);
+  c.let += num(o.exclLet, excl.let);
+  c.hp += num(o.exclHp, excl.hp);
   return c;
 }
+const hasPreset = side => (LEADER_PRESETS[side.leaderPreset] || LEADER_PRESETS.none) !== LEADER_PRESETS.none;
 const num = (v, dflt) => (v === '' || v == null || isNaN(+v)) ? dflt : +v;
 
 // Account-wide passives (owned hero, even when not deployed): Helga +2%/star Atk & Def,
@@ -76,7 +82,8 @@ export function effectiveStats(side) {
 }
 
 // Tier a row sends for each type: the row's own pick, else the side's default tier.
-export const rowTier = (side, row, t) => (row?.tiers?.[t] && TROOP_TIERS[row.tiers[t]]) ? row.tiers[t] : side.tiers[t];
+// Always a canonical id, so 'T10.3' and 'T10-TG3' count as the same tier.
+export const rowTier = (side, row, t) => canonTier(row?.tiers?.[t]) || canonTier(side.tiers[t]) || side.tiers[t];
 
 // Troops per tier for each type, counting only troops that actually march (rally cap applied).
 // Leader = row 0, joiners follow. Returns { inf: { T10: 5000, T9: 2000 }, cav: {...}, arc: {...} }.
@@ -104,17 +111,26 @@ export function perTroopStats(side, mix = tierMix(side)) {
     const s = eff[t];
     let atk = s.atk, def = s.def;
     if (side.territory) { atk = territory(atk); def = territory(def); }
-    const parts = Object.entries(mix?.[t] || {}).filter(([tier, c]) => c > 0 && TROOP_TIERS[tier]);
-    if (!parts.length) parts.push([side.tiers[t], 1]);
+    const merged = {};
+    for (const [id, c] of Object.entries(mix?.[t] || {})) {
+      const tier = canonTier(id);   // saved mixes may still use old ids
+      if (tier && c > 0) merged[tier] = (merged[tier] || 0) + c;
+    }
+    const parts = Object.entries(merged);
+    if (!parts.length) parts.push([canonTier(side.tiers[t]) || side.tiers[t], 1]);
     const tot = parts.reduce((a, [, c]) => a + c, 0);
     let att = 0, dfn = 0;
     const tiers = [];
     for (const [tier, c] of parts) {
-      const base = TROOP_TIERS[tier][t];
-      const a = attPerTroop(base.atk, atk, s.let), d = defPerTroop(base.hp, def, s.hp);
+      const row = tierStats(tier);
+      if (!row) throw new Error(`No sourced stats for troop tier "${tier}"`);
+      const base = row[t];
+      const tgOn = side.tgSkills !== false;
+      const plus = tgOn ? tgStatBonus(t, row.tg) : { atk: 0, def: 0 };
+      const a = attPerTroop(base.atk, atk + plus.atk, s.let), d = defPerTroop(base.hp, def + plus.def, s.hp);
       att += a * c / tot;
       dfn += d * c / tot;
-      tiers.push({ tier, att: a, def: d, frac: c / tot });
+      tiers.push({ tier, att: a, def: d, frac: c / tot, tg: tgOn ? tgSkill(t, row.tg) : null });
     }
     out[t] = { att, def: dfn, tiers, mix: Object.fromEntries(parts.map(([tier, c]) => [tier, c / tot])) };
   }
@@ -133,9 +149,11 @@ export function countedJoiners(joiners) {
 
 const chanceAt = (c, i) => c == null ? null : Array.isArray(c) ? c[i] / 100 : c;
 
-// Add one skill at a level into fixed sums or the chance list.
-function addSkill(sk, level, fixed, chance, tag) {
+// Add one skill at a level into fixed sums or the chance list. A skill with a role only counts
+// when the side has that role (no side.role = role-limited skills are skipped).
+function addSkill(sk, level, fixed, chance, tag, role) {
   if (!sk || sk.q === 'none' || !sk.ops?.length || !(level > 0)) return;
+  if (sk.role && sk.role !== role) return;
   const i = Math.min(level, MAX_SKILL_LEVEL) - 1;
   const ops = sk.ops.map(([k, lv]) => [String(k), lv[i]]);
   const p = chanceAt(sk.chance, i);
@@ -145,7 +163,9 @@ function addSkill(sk, level, fixed, chance, tag) {
 
 // Turns a side into { fixed: {opKey: sum}, chance: [{p, ops:[[opKey,v]]}] }.
 // opKey is "102" (all squads) or "102@arc" (archers only).
-// Leaders: legendary = all 3 expedition skills, epic = first skill only.
+// Leaders: legendary = all 3 expedition skills + the widget skill, epic = first skill only.
+// Widget skills count in both stat modes (side.widgetInReport = true leaves them out in report
+// mode, for reports whose totals already include them). Presets already include widgets.
 // Joiners: top 4 by first-skill level; duplicate chance skills only roll once.
 export function buildSkills(side, heroes) {
   const fixed = {};
@@ -155,13 +175,15 @@ export function buildSkills(side, heroes) {
   for (const [op, v] of Object.entries(side.leaderOps || {})) if (+v) fixed[op] = (fixed[op] || 0) + +v;
 
   // A kingshotsim full-kit preset replaces the individual leader heroes.
-  const usePreset = preset !== LEADER_PRESETS.none;
+  const usePreset = hasPreset(side);
   for (const t of usePreset ? [] : TYPES) {
     const L = side.leaders?.[t];
     const h = L && getHero(heroes, L.hero);   // unknown name → no-op placeholder
     if (!h) continue;
     const n = h.rarity === 'legendary' ? h.skills.length : 1;
-    for (let k = 0; k < n; k++) addSkill(h.skills[k], +(L.lv?.[k] ?? MAX_SKILL_LEVEL), fixed, chance, `${L.hero} ${k + 1}`);
+    for (let k = 0; k < n; k++) addSkill(h.skills[k], +(L.lv?.[k] ?? MAX_SKILL_LEVEL), fixed, chance, `${L.hero} ${k + 1}`, side.role);
+    const skipWidget = side.widgetInReport && side.statMode !== 'build';
+    if (h.rarity === 'legendary' && !skipWidget) addSkill(WIDGETS[L.hero], widgetStep(L.widget), fixed, chance, `${L.hero} widget`, side.role);
   }
 
   const seenChance = new Set();
@@ -174,7 +196,7 @@ export function buildSkills(side, heroes) {
       if (seenChance.has(j.hero)) continue;
       seenChance.add(j.hero);
     }
-    addSkill(sk, +j.level, fixed, chance, j.hero);
+    addSkill(sk, +j.level, fixed, chance, j.hero, side.role);
   }
   return { fixed, chance, counted };
 }
@@ -267,21 +289,40 @@ export function prepareSide(side, heroes, troopsOverride, mix) {
 //   'strong' highest tier fights first: only the front batch attacks (its own troop count
 //            feeds the army factor) and takes hits; damage beyond it carries into the next
 //            batch (converted by the defense ratio). 'weak' = lowest tier in front.
+//            Order = tierRank (db.js): tier, then TG. An average level ('L8.4') is one batch,
+//            placed by its number, because its real mix is unknown.
+// TrueGold skills are a separate multiplier outside SkillMod, as in Absy's simulator (round.py):
+// dealt multiplier of the attacking squad × taken multiplier of the squad being hit. In 'mc' each
+// rolls once per squad per round. When only part of a blended squad has a skill, its effect is
+// scaled by that share of the troops. In batch modes the batch that fights (or is hit) counts.
 export function simulate(A, D, { mode = 'expected', fatigue = false, maxRounds = 2000, rng = Math.random, log = false, tierMode = 'blend' } = {}) {
   const P = [A, D];
-  const order = t => TIER_NAMES.indexOf(t);
+  // Share of the batch that has each skill: [{ w, sk }]. Same skill = one shared roll.
+  const tgParts = (tiers, whole) => {
+    const m = new Map();
+    for (const x of tiers || []) if (x.tg) m.set(x.tg, (m.get(x.tg) || 0) + (whole ? 1 : x.frac));
+    return [...m].map(([sk, w]) => ({ sk, w }));
+  };
+  const tgMult = (parts, dir) => {
+    let m = 1;
+    for (const { sk, w } of parts) {
+      const e = sk[dir];
+      if (e) m += w * (mode === 'expected' ? e.p : rng() < e.p ? 1 : 0) * (e.mult - 1);
+    }
+    return m;
+  };
   const batchesFor = (side, troops) => {
     const b = {};
     for (const t of TYPES) {
       const pt = side.pt[t];
       const list = tierMode === 'blend' || !pt.tiers || pt.tiers.length < 2 ? null
-        : [...pt.tiers].sort((x, y) => (order(y.tier) - order(x.tier)) * (tierMode === 'weak' ? -1 : 1));
-      if (!list) { b[t] = [{ tier: null, att: pt.att, def: pt.def, n: troops[t] || 0 }]; continue; }
+        : [...pt.tiers].sort((x, y) => (tierRank(y.tier) - tierRank(x.tier)) * (tierMode === 'weak' ? -1 : 1));
+      if (!list) { b[t] = [{ tier: null, att: pt.att, def: pt.def, n: troops[t] || 0, tg: tgParts(pt.tiers), in: 1 }]; continue; }
       let left = troops[t] || 0;
       b[t] = list.map((x, i) => {
         const c = i === list.length - 1 ? left : Math.round((troops[t] || 0) * x.frac);
         left -= c;
-        return { tier: x.tier, att: x.att, def: x.def, n: Math.max(0, c) };
+        return { tier: x.tier, att: x.att, def: x.def, n: Math.max(0, c), tg: tgParts([x], true), in: 1 };
       });
     }
     return b;
@@ -308,6 +349,8 @@ export function simulate(A, D, { mode = 'expected', fatigue = false, maxRounds =
     const dfn = fam.map(f => ({ inf: defense(f.inf), cav: defense(f.cav), arc: defense(f.arc) }));
     const deaths = [{ inf: 0, cav: 0, arc: 0 }, { inf: 0, cav: 0, arc: 0 }];
     const rlog = log ? { round, hits: [] } : null;
+    const tgOut = B.map((_, s) => Object.fromEntries(TYPES.map(t => [t, tgMult(frontBatch(s, t)?.tg || [], 'out')])));
+    for (const side of B) for (const t of TYPES) for (const b of side[t]) if (b.n > 0) b.in = tgMult(b.tg, 'in');
 
     for (let s = 0; s < 2; s++) {
       const e = 1 - s;
@@ -317,13 +360,15 @@ export function simulate(A, D, { mode = 'expected', fatigue = false, maxRounds =
         if (!act) continue;
         const squad = act.n;
         const hit = (tt, frac, mult) => {
+          const target = frontBatch(e, tt);
+          const tg = tgOut[s][t] * target.in;
           const d = roundDamage({
-            squad, armyMin, att: act.att, def: frontBatch(e, tt).def,
+            squad, armyMin, att: act.att, def: target.def,
             counter: COUNTERS[t] === tt, skill: off[s][t] / dfn[e][tt], fatigue: fat,
-          }) * frac * mult;
+          }) * frac * mult * tg;
           const k = Math.ceil(d);
           deaths[e][tt] += k;
-          if (rlog) rlog.hits.push({ side: s, from: t, to: tt, dmg: d, deaths: k, sm: off[s][t] / dfn[e][tt] });
+          if (rlog) rlog.hits.push({ side: s, from: t, to: tt, dmg: d, deaths: k, sm: off[s][t] / dfn[e][tt], tg });
         };
         let mult = 1;
         if (t === 'arc') mult = mode === 'expected' ? 1 + ARC_VOLLEY_CHANCE : (rng() < ARC_VOLLEY_CHANCE ? 2 : 1);
@@ -343,7 +388,7 @@ export function simulate(A, D, { mode = 'expected', fatigue = false, maxRounds =
         const take = Math.min(b.n, k);
         b.n -= take; k -= take;
         const nx = bs.slice(i + 1).find(x => x.n > 0);
-        if (k > 0 && nx) k = Math.ceil(k * b.def / nx.def);
+        if (k > 0 && nx) k = Math.ceil(k * b.def / nx.def * (nx.in / b.in));
       }
       n[s][t] = bs.reduce((a, b) => a + b.n, 0);
     }

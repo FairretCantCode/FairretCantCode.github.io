@@ -13,6 +13,7 @@
 //  q:      'ok'      matches the source description directly
 //          'approx'  timed / every-N-turns / extra-hit effects folded into an expected chance
 //          'none'    not modelled (non-combat, or no numeric value published)
+//  role:   'rally' | 'garrison' (optional): only works when the side has that role
 //  First skill in the list = the joiner skill. Epic leaders only use the first skill.
 
 const lin = (max) => [1, 2, 3, 4, 5].map(i => +(max * i / 5).toFixed(2));
@@ -156,6 +157,51 @@ export function describeSkill(sk, level = 5, opsMeta) {
   return `${ch != null ? fmtPct(ch) + ' → ' : ''}${eff}`;
 }
 const fmtPct = (v) => `${+(+v).toFixed(1)}%`;
+
+// ---------- widgets (exclusive gear) ----------
+// Legendary leaders only, levels 0 (not owned) to 10. Each widget has a Conquest skill (odd levels,
+// not used in rallies) and an Expedition skill that only works in ONE role:
+//   'rally' = leading a rally · 'garrison' = defending.
+// Role, stat and the five steps agree for all 19 heroes on kingshotguide.com (per-step values),
+// ks.h5joy-games.com (formerly kingshot-data.com, per-step values) and kingshotmastery.com (max).
+// Absy's catalog.py has the same roles and op codes. The kingshotsim presets above only add up
+// with +15 on these op codes for Amadeus, Petra, Marlin, Eric, Hilde and Jaeger.
+// The skill improves at even levels: kingshotmastery.com widget guide + Absy reference.py.
+export const MAX_WIDGET = 10;
+export const WIDGET_STEPS = [5, 7.5, 10, 12.5, 15]; // at widget level 2, 4, 6, 8, 10
+const W = (gear, name, role, op) => ({ gear, name, role, ops: [[op, WIDGET_STEPS]], chance: null, q: 'ok', note: '' });
+export const WIDGETS = {
+  Amadeus:    W('Aegis of Fate', 'Discernment', 'rally', '102'),
+  Jabel:      W('Greaves of Faith', 'Divine Strength', 'garrison', '101'),
+  Helga:      W('Bands of Tyre', 'Zeal', 'rally', '101'),
+  Saul:       W('Rabbitgear Cannon', 'Defend to Attack', 'garrison', '102'),
+  Zoe:        W('The Unrighteous', 'Dark Lady', 'garrison', '102'),
+  Hilde:      W('Revelation', 'Fortitude', 'garrison', '113'),
+  Marlin:     W('Mistweaver', 'Admiral of the Line', 'rally', '101'),
+  Petra:      W("Fate's Writ", 'Cosmic Eye', 'rally', '102'),
+  Eric:       W('Anvil of Truth', 'Vanguard', 'garrison', '112'),
+  Jaeger:     W('Wanderwail', 'Hymn to Survival', 'garrison', '113'),
+  Rosa:       W('Aeolian', 'Perihelion', 'rally', '101'),
+  Alcar:      W('Praetorian Guard', 'Vow of Honor', 'garrison', '113'),
+  Margot:     W('Revel Fang', 'Pugilist', 'garrison', '101'),
+  Vivian:     W('Lucky Spinner', 'Money Driven', 'garrison', '112'),
+  Thrud:      W('Bloodfang', 'Wolf-Kissed', 'rally', '101'),
+  'Long Fei': W("Immortal's Flask", 'Strategic Strike', 'garrison', '102'),
+  Yang:       W('Frostkin', 'Offensive Defense', 'rally', '101'),
+  Sophia:     W('Scarlet Rose', 'Queen of Night', 'garrison', '101'),
+  Triton:     W('Tidal Scepter', 'Whale Call', 'garrison', '112'),
+};
+export const widgetLevel = v => Math.max(0, Math.min(MAX_WIDGET, Math.floor(+v || 0)));
+// Skill step 0-5 at a widget level (levels 0 and 1: no Expedition skill yet).
+export const widgetStep = level => Math.floor(widgetLevel(level) / 2);
+export const widgetPct = level => widgetStep(level) ? WIDGET_STEPS[widgetStep(level) - 1] : 0;
+// Lethality / Health % at a widget level. Only the level-10 value is published. Lower levels are
+// DERIVED: Absy's simulator scales the maximum by level / 10.
+export function widgetStats(hero, level) {
+  const max = HERO_STATS[hero]?.excl || { let: 0, hp: 0 };
+  const f = widgetLevel(level) / MAX_WIDGET;
+  return { let: +(max.let * f).toFixed(2), hp: +(max.hp * f).toFixed(2) };
+}
 
 // Max-star Expedition Attack/Defense % (leader's own troop class) and max-level exclusive gear
 // Expedition Lethality/Health %. Source: KingshotPro hero pages (data/kingshotpro/hero_pages.json).

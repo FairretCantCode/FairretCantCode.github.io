@@ -1,6 +1,7 @@
 // Database tab: formula, tiers, op codes, heroes, gear and charms. Moved from app.js with few
 // changes: renderDb, loadKingshotPro, addHero.
-import { TYPES, TYPE_NAMES, TROOP_TIERS, TIER_NAMES, OPS, OP_CODES, LEADER_PRESETS } from '../db.js';
+import { TYPES, TYPE_NAMES, OPS, OP_CODES, LEADER_PRESETS } from '../db.js';
+import { tierTable, tgSkillTable, widgetTable } from '../ui-troops.js';
 import { state, heroes, setHero, deleteHero } from '../state.js';
 import { $, fmt, esc, opts, opName, registerActions, toast } from './dom.js';
 
@@ -12,7 +13,7 @@ export function renderDb() {
   <div class="grid">
     <div class="card wide">
       <h2>The formula</h2>
-      <pre class="raw" style="max-height:none;font-size:12px">damage = army_factor × att_per_troop_attacker / def_per_troop_target × type_bonus × SkillMod × fatigue / 100
+      <pre class="raw" style="max-height:none;font-size:12px">damage = army_factor × att_per_troop_attacker / def_per_troop_target × type_bonus × SkillMod × TG skills × fatigue / 100
 deaths = ceil(damage)
 
 army_factor   = √(N_squad_attacker × armyMin)        armyMin = min(total_attacker, total_defender), fixed at start
@@ -29,13 +30,20 @@ mixed tiers   = header setting (not published by Kingshot — compare with your 
                 Blend: one squad, troop-weighted average att/def, losses spread proportionally
                 Strongest / Weakest first: tiers fight in batches; only the front batch attacks
                 (its own count feeds the army factor) and takes hits; excess damage carries over</pre>
-      <p class="small muted">Source: <a href="https://kingshotsim.com/damage-formula" target="_blank" rel="noopener">kingshotsim.com</a> (damage formula, SkillMod, stat bonuses, rally &amp; troops). Regression anchor: 40,233 T10.1 Inf (+293.66% atk, +251.82% let) vs def 2,557.9, armyMin 78,872, SkillMod 1.26 → <b>189</b> deaths.</p>
+      <p class="small muted">Source: <a href="https://kingshotsim.com/damage-formula" target="_blank" rel="noopener">kingshotsim.com</a> (damage formula, SkillMod, stat bonuses, rally &amp; troops). Regression anchor: 40,233 T10 TG1 Inf (+293.66% atk, +251.82% let) vs def 2,557.9, armyMin 78,872, SkillMod 1.26 → <b>189</b> deaths.</p>
     </div>
     <div class="card">
       <h2>Troop base stats</h2>
       <p class="small muted">Engine values, not the training-panel numbers. Base Lethality = Defense = 10 everywhere.</p>
-      <table class="small"><tr><th>Tier</th>${TYPES.map(t => `<th class="num t-${t}">${t} atk</th><th class="num t-${t}">${t} hp</th>`).join('')}</tr>
-        ${TIER_NAMES.map(n => `<tr><td>${n}</td>${TYPES.map(t => `<td class="num">${TROOP_TIERS[n][t].atk}</td><td class="num">${TROOP_TIERS[n][t].hp}</td>`).join('')}</tr>`).join('')}</table>
+      ${tierTable()}
+    </div>
+    <div class="card">
+      <h2>TrueGold troop skills</h2>
+      ${tgSkillTable()}
+    </div>
+    <div class="card wide">
+      <h2>Widgets (exclusive gear)</h2>
+      <div class="tablewrap">${widgetTable()}</div>
     </div>
     <div class="card">
       <h2>SkillMod op codes</h2>
@@ -61,7 +69,7 @@ mixed tiers   = header setting (not published by Kingshot — compare with your 
           <td>${state.customHeroes[h] ? `<button class="icon danger" data-act="rmhero" data-h="${esc(h)}">✕</button>` : ''}</td></tr>`;
         }).join('')}
       </table></div>
-      <p class="small muted">Not in the API: hero stats for each star level (only max-star Expedition %) and combat stats for T6+ troops — the troop table above is from kingshotsim. Your battle report's bonuses already include hero star stats, so the engine doesn't need them.</p>
+      <p class="small muted">Not in the API: hero stats for each star level (only max-star Expedition %) and combat stats for T6+ troops. The troop table above is from kingshotsim and Absy's open-source simulator. Your battle report's bonuses already include hero star stats, so the engine doesn't need them.</p>
       <h3 style="margin-top:12px">Add / override a hero (first skill)</h3>
       <p class="small muted">Custom heroes are shared by the Rally and Garrison pages.</p>
       <div class="row" id="newhero">

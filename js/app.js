@@ -11,7 +11,8 @@ import {
 } from './state.js';
 import { $, esc, opts, actions, keepFocus, toast, MAX_GEN } from './ui/dom.js';
 import { view, nav, TABS, currentSide } from './ui/view.js';
-import { renderSide, refreshSide, chooseCopySource } from './ui/side.js';
+import { bindTierPickers } from './ui-troops.js';
+import { renderSide, refreshSide, chooseCopySource, tierChanged } from './ui/side.js';
 import { renderThreats } from './ui/threats.js';
 import { renderSim, refreshCasualties } from './ui/simulate.js';
 import { renderSearch } from './ui/search.js';
@@ -203,9 +204,8 @@ onSidePatched(() => { if (view.tab !== 'db') renderCurrent(); });
 onSaveStatus(renderNotice);
 onHeroesChanged(() => { toast('Custom heroes were updated from another window'); redrawWaiting = true; redrawIfSafe(); });
 bindOcr({ currentSide });
-// MERGE NOTE (feat/truegold-widgets): bind the tier pickers here, once, for every side:
-//   bindTierPickers(document, { getPath, onChange: tierChanged, onError: r => toast(`Not supported: ${r}`) });
-// with tierChanged imported from './ui/side.js'.
+// Once, for every side's tier pickers.
+bindTierPickers(document, { getPath, onChange: tierChanged, onError: r => toast(`Not supported: ${r}`) });
 syncHeader();
 renderNotice();
 show(savedTab() || 'enemy');
