@@ -24,16 +24,17 @@ export const simOpts = () => ({ fatigue: !!state.fatigue, tierMode: state.tierMo
 // ---------- unsaved results, kept apart for each job ----------
 const blankSession = () => ({ jobs: {}, lastSearch: null, target: null, chainPlans: null, lastSim: null });
 export const session = { rally: blankSession(), garrison: blankSession() };
-// The epoch changes when all the data is replaced (import, reset) or a setting that changes every
-// fight does. Anything that started in an earlier epoch is dropped.
+// The epoch changes when all the data is replaced (import, reset). Anything that started in an
+// earlier epoch, such as a screenshot being read, is dropped.
 export let epoch = 0;
+// Results are also dropped when something that changes every fight changes (tier mode, fatigue,
+// generation, custom heroes). Searches that were running then are dropped too.
 export function dropResults() {
-  epoch++;
   for (const m of Object.keys(session)) session[m] = blankSession();
 }
 
 // A running search belongs to the job it started in. `alive()` is false once it's cancelled,
-// replaced, or its epoch has passed. Switching jobs doesn't stop it, and its result stays with
+// replaced, or its results were dropped. Switching jobs doesn't stop it, and its result stays with
 // the job that started it.
 export function startJob(mode, kind) {
   const own = session[mode];
@@ -52,6 +53,7 @@ const replaceListeners = [];
 export const onReplace = fn => { replaceListeners.push(fn); };
 function replaceState(next) {
   state = next;
+  epoch++;
   dropResults();
   save();
   replaceListeners.forEach(fn => fn());

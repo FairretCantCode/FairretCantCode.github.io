@@ -162,6 +162,9 @@ function normalizeV2(s) {
 
   const G = s.garrison = normalizeJob(s.garrison, d.garrison);
   G.mine = normalizeSide(G.mine, d.garrison.mine, 'garrison');
+  // Custom heroes are shared, so a new garrison job needs them in its pool. The rally pool is
+  // left as saved.
+  for (const h of Object.keys(s.customHeroes)) if (!Object.hasOwn(G.search.pool, h)) G.search.pool[h] = { count: 1, level: 5 };
   G.threats = (Array.isArray(G.threats) ? G.threats : []).filter(isObj);
   if (!G.threats.length) G.threats = d.garrison.threats;
   // Ids are unique and never reused, so a late result can't land on a different rally.

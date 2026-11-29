@@ -51,6 +51,7 @@ const v1 = copy({
   assert.deepStrictEqual(s.unusedCustomHeroes, { Ancient: { atk: 5 } }, 'unusable heroes are set aside, not deleted');
   assert.deepStrictEqual(s.rally.mine.leaders.inf, v1.attacker.leaders.inf, 'unknown leader fields (widget, TG) survive');
   assert.strictEqual(s.tierMode, 'blend');
+  assert.deepStrictEqual([s.garrison.search.pool.Mine, s.rally.search.pool.Mine], [{ count: 1, level: 5 }, undefined], 'custom heroes are available to the garrison job');
   assert.ok(s.rally.casualty.type === 'city' && s.rally.chainOpt.waves === 2 && s.rally.search.pool.Chenko);
   // Newer v1 settings are kept too.
   const s2 = migrate({ ...copy(v1), casualty: { type: 'custom', attDeadPct: 12 }, calib: { dead: 4 }, chainOpt: { waves: 4, shared: false, step: 10 }, tierMode: 'weak' });

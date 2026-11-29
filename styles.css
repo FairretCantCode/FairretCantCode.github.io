@@ -122,3 +122,56 @@ details.heropick summary { margin: 0; }
 
 select.tiersel { font-size: 11px; padding: 1px 3px; width: 86px; }
 @media (max-width: 640px) { select.tiersel { width: 70px; } }
+
+/* ---------- jobs (Rally / Garrison) ---------- */
+body { --job: var(--ember); }
+body[data-job="garrison"] { --job: var(--steel); }
+.jobs { display: flex; gap: 4px; padding: 4px; background: var(--surf); border: 1px solid var(--line); border-radius: 10px; }
+.jobs button { display: flex; flex-direction: column; align-items: flex-start; padding: 6px 16px; background: transparent; border: 1px solid transparent; border-radius: 7px; color: var(--ink2); line-height: 1.25; text-align: left; }
+.jobs button b { font-size: 15px; }
+.jobs button span { font-size: 11px; color: var(--ink3); }
+.jobs button.on { background: var(--surf2); border-color: var(--job); color: var(--ink); }
+.jobs button.on span { color: var(--ink2); }
+.tabs button.on { border-bottom-color: var(--job); }
+
+button:focus-visible, a:focus-visible, summary:focus-visible, .drop:focus-visible,
+input[type=checkbox]:focus-visible, input[type=radio]:focus-visible { outline: 2px solid var(--gold); outline-offset: 1px; }
+.btnlike:focus-within { outline: 2px solid var(--gold); }
+.btnlike { position: relative; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); border: 0; }
+[hidden] { display: none !important; }
+
+.chk.block { display: flex; align-items: flex-start; margin: 5px 0; }
+.chk.block input { flex: none; margin-top: 3px; }
+.indent { margin: 2px 0 8px 24px; }
+.toolbar { margin-bottom: 14px; }
+h2.section { margin: 18px 0 10px; }
+.nowrap { white-space: nowrap; }
+.card.highlight { border-color: var(--gold); }
+.warnbox { border-left: 3px solid var(--warn); color: var(--ink); margin: 8px 0; overflow-wrap: anywhere; }
+.wide { grid-column: 1 / -1; min-width: 0; }
+.verdict, .arch, .kpi, .card p { overflow-wrap: anywhere; }
+tr.selected td { background: var(--surf2); }
+tr.selected td:first-child { box-shadow: inset 3px 0 var(--job); }
+tr.divider td { color: var(--ink3); font-size: 12px; background: var(--surf2); }
+tr.after-fall { opacity: .55; }
+table.results td { vertical-align: top; }
+.tablewrap { max-width: 100%; }
+.tablewrap.pool { max-height: 460px; overflow: auto; }
+.toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); z-index: 9; width: max-content; max-width: min(90vw, 640px); padding: 8px 14px; background: var(--surf2); border: 1px solid var(--gold); border-radius: 8px; overflow-wrap: anywhere; }
+select { max-width: 100%; }
+
+/* Every grid item can shrink, so wide content scrolls inside its own .tablewrap, not the page. */
+.grid { grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); }
+.grid > * { min-width: 0; }
+
+@media (max-width: 640px) {
+  .grid { grid-template-columns: minmax(0, 1fr); }
+  .top { padding: 12px; }
+  .jobs, .top-actions { width: 100%; }
+  .jobs button { flex: 1; padding: 6px 10px; }
+  .tabs { padding: 0 8px; }
+  .tabs button { padding: 12px 10px; }
+  .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .verdict { font-size: 17px; }
+}
