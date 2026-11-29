@@ -363,12 +363,36 @@ export function simulate(A, D, { mode = 'expected', fatigue = false, maxRounds =
   };
 }
 
+// ======================= Monte Carlo + seeded randomness (self-contained block) =======================
+// Seeded generator (mulberry32). Run i of seed S always gets the same stream, so results are
+// reproducible and every candidate compared under one seed starts each run from the same random
+// numbers. The streams stay aligned only while both candidates draw equally often per round
+// (a different number of chance skills shifts them).
+export function runRng(seed, i = 0) {
+  let a = (Math.imul((seed | 0) ^ 0x9e3779b9, 0x85ebca6b) + Math.imul(i + 1, 0xc2b2ae35)) | 0;
+  return () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// winRate = attacker wins, holdRate = garrison still standing with the rally wiped.
+// Draws (both sides hit zero) and timeouts count as neither, so holdRate is NOT 1 - winRate.
+// opts.seed (optional) makes the result reproducible.
 export function monteCarlo(A, D, runs = 300, opts = {}) {
-  let wins = 0, lostA = 0, lostD = 0;
+  const { seed, ...simOpts } = opts;
+  const count = { attacker: 0, defender: 0, draw: 0, timeout: 0 };
+  const lost = [0, 0], left = [0, 0];
   for (let i = 0; i < runs; i++) {
-    const r = simulate(A, D, { ...opts, mode: 'mc' });
-    if (r.winner === 'attacker') wins++;
-    lostA += r.lost[0]; lostD += r.lost[1];
+    const r = simulate(A, D, { ...simOpts, ...(seed != null ? { rng: runRng(seed, i) } : {}), mode: 'mc' });
+    count[r.winner]++;
+    for (let s = 0; s < 2; s++) { lost[s] += r.lost[s]; left[s] += total(r.remaining[s]); }
   }
-  return { winRate: wins / runs, avgLost: [lostA / runs, lostD / runs] };
+  return {
+    winRate: count.attacker / runs, holdRate: count.defender / runs,
+    drawRate: count.draw / runs, timeoutRate: count.timeout / runs,
+    avgLost: lost.map(v => v / runs), avgLeft: left.map(v => v / runs), runs,
+  };
 }
