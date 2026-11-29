@@ -1,6 +1,5 @@
 import assert from 'node:assert';
-import { migrate, importState, defaultState, newSide, isV1, STATE_VERSION } from '../js/migrate.js';
-import { loadState, saveState, V1_KEY, V2_KEY, BACKUP_KEY } from '../js/storage.js';
+import { fromV1, normalizeJob, defaultJob, newSide, isV1, usableHero, parseFile } from '../js/migrate.js';
 import { copyAccount, copySetup, fightSide, patchSide } from '../js/roles.js';
 import { HERO_DB } from '../js/heroes-data.js';
 import { prepareChain, runChain } from '../js/chain.js';
@@ -39,65 +38,69 @@ const v1 = copy({
 // ---------- v1 → rally job, with nothing lost ----------
 {
   const input = copy(v1);
-  const s = migrate(input);
+  const out = fromV1(input), R = out.rally, G = out.garrison;
   assert.deepStrictEqual(input, v1, 'the input is never changed');
-  assert.ok(isV1(v1) && !isV1(s) && s.version === STATE_VERSION && s.mode === 'rally');
-  contains(s.rally.mine, v1.attacker);
-  contains(s.rally.enemy, v1.target);
-  contains(s.rally.chain, copy(v1.chain));
-  contains(s.rally.search, v1.search);
-  for (const k of ['fatigue', 'maxGen', 'somethingNew']) assert.deepStrictEqual(s[k], v1[k]);
-  assert.deepStrictEqual(s.customHeroes, { Mine: v1.customHeroes.Mine });
-  assert.deepStrictEqual(s.unusedCustomHeroes, { Ancient: { atk: 5 } }, 'unusable heroes are set aside, not deleted');
-  assert.deepStrictEqual(s.rally.mine.leaders.inf, v1.attacker.leaders.inf, 'unknown leader fields (widget, TG) survive');
-  assert.strictEqual(s.tierMode, 'blend');
-  assert.deepStrictEqual([s.garrison.search.pool.Mine, s.rally.search.pool.Mine], [{ count: 1, level: 5 }, undefined], 'custom heroes are available to the garrison job');
-  assert.ok(s.rally.casualty.type === 'city' && s.rally.chainOpt.waves === 2 && s.rally.search.pool.Chenko);
+  assert.ok(isV1(v1) && !isV1(R) && !isV1({ format: 'kingshot-calc', target: {}, attacker: {} }));
+  contains(R.mine, v1.attacker);
+  contains(R.enemy, v1.target);
+  contains(R.chain, copy(v1.chain));
+  contains(R.search, v1.search);
+  assert.deepStrictEqual([R.fatigue, R.maxGen, R.tierMode], [true, 4, 'blend']);
+  assert.deepStrictEqual([G.fatigue, G.maxGen], [true, 4], 'a new garrison job starts with the same settings');
+  assert.deepStrictEqual(out.customHeroes, v1.customHeroes, 'every custom hero is kept, even unusable ones');
+  assert.deepStrictEqual([usableHero(v1.customHeroes.Mine), usableHero(v1.customHeroes.Ancient)], [true, false]);
+  assert.deepStrictEqual(out.extra, { somethingNew: v1.somethingNew });
+  assert.deepStrictEqual(R.mine.leaders.inf, v1.attacker.leaders.inf, 'unknown leader fields (widget, TG) survive');
+  assert.ok(R.casualty.type === 'city' && R.chainOpt.waves === 2 && R.search.pool.Chenko);
   // Newer v1 settings are kept too.
-  const s2 = migrate({ ...copy(v1), casualty: { type: 'custom', attDeadPct: 12 }, calib: { dead: 4 }, chainOpt: { waves: 4, shared: false, step: 10 }, tierMode: 'weak' });
-  assert.deepStrictEqual([s2.rally.casualty.attDeadPct, s2.rally.calib.dead, s2.rally.chainOpt.waves, s2.tierMode], [12, 4, 4, 'weak']);
-  assert.strictEqual(s2.garrison.casualty.attDeadPct, 35, 'the garrison job gets its own settings');
+  const o2 = fromV1({ ...copy(v1), casualty: { type: 'custom', attDeadPct: 12 }, calib: { dead: 4 }, chainOpt: { waves: 4, shared: false, step: 10 }, tierMode: 'weak' });
+  assert.deepStrictEqual([o2.rally.casualty.attDeadPct, o2.rally.calib.dead, o2.rally.chainOpt.waves, o2.rally.tierMode], [12, 4, 4, 'weak']);
+  assert.strictEqual(o2.garrison.casualty.attDeadPct, 35, 'the garrison job gets its own casualty settings');
   // Every side has the role of its slot.
-  assert.deepStrictEqual([s.rally.mine.role, s.rally.enemy.role, s.garrison.mine.role, s.garrison.threats[0].side.role, s.rally.chain.waves[0].side.role],
+  assert.deepStrictEqual([R.mine.role, R.enemy.role, G.mine.role, G.threats[0].side.role, R.chain.waves[0].side.role],
     ['rally', 'garrison', 'garrison', 'rally', 'rally']);
   // The chain fights exactly as before.
   const simple = t => ({ ...t, tiers: { inf: 'T10', cav: 'T9', arc: 'T10' } });
   const fight = (defender, waves) => runChain(prepareChain({ defender: simple(defender), heroes: HERO_DB, waves: waves.map(w => ({ ...w, side: simple(w.side) })) })).final;
-  assert.deepStrictEqual(fight(s.rally.enemy, s.rally.chain.waves), fight(v1.target, v1.chain.waves));
-
-  // ---------- idempotent ----------
-  const twice = migrate(s);
-  assert.deepStrictEqual(twice, s);
-  assert.deepStrictEqual(migrate(copy(twice)), s, 'also after saving and loading');
-  assert.deepStrictEqual(migrate(defaultState()), defaultState());
+  assert.deepStrictEqual(fight(R.enemy, R.chain.waves), fight(v1.target, v1.chain.waves));
+  // Pages that upgrade the same save must agree exactly.
+  assert.strictEqual(JSON.stringify(fromV1(copy(v1))), JSON.stringify(out));
+  // Idempotent, also after saving and loading.
+  for (const [n, J] of [['rally', R], ['garrison', G], ['rally', defaultJob('rally')], ['garrison', defaultJob('garrison')]]) {
+    assert.deepStrictEqual(normalizeJob(n, J), J);
+    assert.deepStrictEqual(normalizeJob(n, copy(normalizeJob(n, copy(J)))), J);
+  }
 }
 
-// ---------- roles are repaired, and gaps filled, in v2 files ----------
+// ---------- roles are repaired and gaps filled ----------
 {
-  const s = defaultState();
-  s.rally.mine.role = 'garrison'; s.rally.enemy.role = undefined; s.garrison.mine.role = 'rally';
-  s.garrison.threats = [{ id: 't5', name: 'A', side: { role: 'garrison', mystery: 1 } }, { id: 't5', name: 'B' }, { id: '"><img src=x>' }];
-  s.garrison.chain.waves = [{ side: { role: 'garrison' } }];
-  s.garrison.active = 'gone';
-  const m = migrate(s);
-  assert.deepStrictEqual([m.rally.mine.role, m.rally.enemy.role, m.garrison.mine.role], ['rally', 'garrison', 'garrison']);
-  assert.ok(m.garrison.threats.every(t => t.side.role === 'rally') && m.garrison.chain.waves[0].side.role === 'rally');
-  assert.strictEqual(m.garrison.threats[0].side.mystery, 1);
-  const ids = m.garrison.threats.map(t => t.id);
+  const r = defaultJob('rally');
+  r.mine.role = 'garrison'; r.enemy.role = undefined;
+  const mr = normalizeJob('rally', r);
+  assert.deepStrictEqual([mr.mine.role, mr.enemy.role, r.mine.role], ['rally', 'garrison', 'garrison']);
+  const g = defaultJob('garrison');
+  g.mine.role = 'rally';
+  g.threats = [{ id: 't5', name: 'A', side: { role: 'garrison', mystery: 1 } }, { id: 't5', name: 'B' }, { id: '"><img src=x>' }];
+  g.chain.waves = [{ side: { role: 'garrison' } }];
+  g.active = 'gone';
+  const m = normalizeJob('garrison', g);
+  assert.strictEqual(m.mine.role, 'garrison');
+  assert.ok(m.threats.every(t => t.side.role === 'rally') && m.chain.waves[0].side.role === 'rally');
+  assert.strictEqual(m.threats[0].side.mystery, 1);
+  const ids = m.threats.map(t => t.id);
   assert.ok(new Set(ids).size === 3 && ids[0] === 't5' && ids.every(id => /^t\d+$/.test(id)));
-  assert.ok(ids.every(id => +id.slice(1) < m.garrison.nextThreatId), 'new ids are never reused');
-  assert.strictEqual(m.garrison.active, 't5');
-  assert.deepStrictEqual(migrate(m), m);
-  assert.strictEqual(migrate({ ...defaultState(), garrison: { threats: [] } }).garrison.threats.length, 1);
+  assert.ok(ids.every(id => +id.slice(1) < m.nextThreatId), 'new ids are never reused');
+  assert.strictEqual(m.active, 't5');
+  assert.deepStrictEqual(normalizeJob('garrison', m), m);
+  assert.strictEqual(normalizeJob('garrison', { mine: {}, threats: [] }).threats.length, 1);
 }
-for (const bad of [null, 5, 'x', [], {}, { target: {} }, { rally: {} }]) assert.throws(() => migrate(bad));
-assert.throws(() => migrate({ ...defaultState(), version: 99 }), /newer version/);
+for (const bad of [null, 5, 'x', [], {}, { mine: {} }, { mine: 1, enemy: {} }]) { assert.throws(() => normalizeJob('rally', bad)); assert.throws(() => normalizeJob('garrison', bad)); assert.throws(() => parseFile(bad)); }
 
 // ---------- default values ----------
 // newSide takes [attack, lethality, defense, health], while the game (and the screen) list
 // Attack, Defense, Lethality, Health. Changing the display order must not change these values.
 {
-  const d = defaultState();
+  const d = { rally: defaultJob('rally'), garrison: defaultJob('garrison') };
   const mine = { atk: 290, def: 260, let: 250, hp: 250 }, even = { atk: 250, def: 250, let: 250, hp: 250 };
   for (const t of ['inf', 'cav', 'arc']) {
     assert.deepStrictEqual(d.rally.mine.stats[t], mine); assert.deepStrictEqual(d.garrison.threats[0].side.stats[t], mine);
@@ -107,53 +110,6 @@ assert.throws(() => migrate({ ...defaultState(), version: 99 }), /newer version/
   assert.deepStrictEqual(d.rally.mine.leaderTroops, { inf: 40000, cav: 40000, arc: 40000 });
   assert.deepStrictEqual(d.rally.enemy.leaderTroops, { inf: 30000, cav: 25000, arc: 25000 });
   assert.deepStrictEqual(Object.values(d.rally.mine.leaders).map(l => l.hero), ['Amadeus', 'Petra', 'Marlin']);
-  assert.notStrictEqual(d.rally.search.pool, d.garrison.search.pool, 'each job has its own pool');
-}
-
-// ---------- import ----------
-{
-  const cur = defaultState();
-  cur.garrison.mine.cap = 777; cur.customHeroes = { Keep: v1.customHeroes.Mine, Mine: { ...v1.customHeroes.Mine, cls: 'arc' } };
-  const before = copy(cur);
-  const out = importState(cur, copy(v1));
-  assert.strictEqual(out.garrison.mine.cap, 777, 'a v1 file keeps the current garrison job');
-  contains(out.rally.mine, v1.attacker);
-  assert.deepStrictEqual([out.customHeroes.Keep.cls, out.customHeroes.Mine.cls], ['inf', 'inf']);
-  assert.deepStrictEqual(cur, before);
-  const full = defaultState(); full.garrison.mine.cap = 5;
-  assert.strictEqual(importState(cur, full).garrison.mine.cap, 5, 'a v2 file replaces both jobs');
-  assert.throws(() => importState(cur, { nope: 1 }));
-  assert.deepStrictEqual(cur, before);
-}
-
-// ---------- saved data is never destroyed ----------
-{
-  const fake = (init = {}, fail = false) => {
-    const m = new Map(Object.entries(init));
-    return { m, getItem: k => m.get(k) ?? null, setItem: (k, v) => { if (fail) throw new Error('full'); m.set(k, v); } };
-  };
-  const raw = JSON.stringify(v1);
-  const a = fake({ [V1_KEY]: raw });
-  const r = loadState(a);
-  assert.ok(r.source === 'v1' && r.canSave && !r.warning);
-  saveState(a, r.state);
-  assert.strictEqual(a.m.get(V1_KEY), raw, 'the v1 save is left exactly as it was');
-  const again = loadState(a);
-  assert.strictEqual(again.source, 'v2'); assert.deepStrictEqual(again.state, r.state);
-  // A broken v1 save: defaults, a warning, and the original stays.
-  for (const broken of ['{not json', '{"target":1}']) {
-    const b = fake({ [V1_KEY]: broken });
-    const rb = loadState(b); saveState(b, rb.state);
-    assert.ok(rb.source === 'default' && rb.warning.includes(V1_KEY) && b.m.get(V1_KEY) === broken);
-  }
-  // A broken v2 save is backed up before anything can overwrite it, without replacing an earlier backup.
-  const c = fake({ [V2_KEY]: 'broken', [V1_KEY]: raw, [BACKUP_KEY]: 'older backup' });
-  const rc = loadState(c); saveState(c, rc.state);
-  assert.ok(rc.source === 'v1' && rc.canSave && rc.warning);
-  assert.strictEqual(c.m.get(BACKUP_KEY), 'older backup'); assert.strictEqual(c.m.get(`${BACKUP_KEY}-2`), 'broken');
-  // If the backup fails, saving is turned off.
-  assert.strictEqual(loadState(fake({ [V2_KEY]: 'broken' }, true)).canSave, false);
-  assert.strictEqual(loadState({ getItem() { throw new Error('blocked'); } }).source, 'default');
 }
 
 // ---------- copies between sides ----------

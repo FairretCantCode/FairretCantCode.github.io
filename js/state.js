@@ -1,66 +1,159 @@
-// The app's state, how sides are addressed, and results that aren't saved. No DOM code here.
+// This page's job, how its sides are addressed, and results that aren't saved. No DOM code here,
+// apart from window events for saving.
+//
+// `state` holds only this page's job: { mode, customHeroes, rally } or { mode, customHeroes,
+// garrison }. The other job is never loaded here, so nothing on the page can change it. Copies
+// read it fresh from storage, and only an import the user confirms can write it (storage.js).
 import { HERO_DB } from './heroes-data.js';
-import { loadState, saveState } from './storage.js';
-import { defaultState, importState, newThreat } from './migrate.js';
+import { JOB } from './job.js';
+import { openStore, withLock } from './storage.js';
+import { defaultJob, newThreat } from './migrate.js';
 import { ratioToTroops, troopsToRatio } from './army.js';
 import { patchSide } from './roles.js';
 
-const memory = new Map();
-const storage = (() => {
-  try { if (globalThis.localStorage) return globalThis.localStorage; } catch { /* blocked */ }
-  return { getItem: k => memory.get(k) ?? null, setItem: (k, v) => memory.set(k, v) };
-})();
+const browserStorage = (() => { try { return window.localStorage; } catch { return null; } })();
+const locks = (() => { try { return window.navigator?.locks; } catch { return undefined; } })();
+const pageId = Math.random().toString(36).slice(2, 10);
+export const store = openStore({ storage: browserStorage, name: JOB, pageId });
 
-const loaded = loadState(storage);
-export const loadInfo = { source: loaded.source, warning: loaded.warning };
-export let state = loaded.state;
-export function save() { return loaded.canSave && saveState(storage, state); }
-
-export const job = (mode = state.mode) => state[mode];
+const started = store.start();
+export let state = { mode: JOB, customHeroes: store.heroes(), [JOB]: started.job };
+export const job = () => state[JOB];
 // No prototype, so a hero called "constructor" isn't mistaken for something built in.
 export const heroes = () => Object.assign(Object.create(null), HERO_DB, state.customHeroes);
-export const simOpts = () => ({ fatigue: !!state.fatigue, tierMode: state.tierMode || 'blend' });
+export const simOpts = () => ({ fatigue: !!job().fatigue, tierMode: job().tierMode || 'blend' });
+// Custom heroes are shared, so one added in the other window needs a place in this pool too. This
+// is saved with the next edit: saving it now could look like a conflict in another window.
+function fillPool() {
+  const pool = job().search.pool;
+  for (const h of Object.keys(state.customHeroes)) if (!Object.hasOwn(pool, h)) pool[h] = { count: 1, level: 5 };
+}
+fillPool();
 
-// ---------- unsaved results, kept apart for each job ----------
+// ---------- saving ----------
+// saveStatus: what the notice bar shows. unsaved = this window has changes that aren't saved.
+export const saveStatus = { warnings: started.warnings, conflict: null, jobError: '', sharedError: '', unsaved: false };
+const statusListeners = [];
+export const onSaveStatus = fn => { statusListeners.push(fn); };
+const changed = () => statusListeners.forEach(fn => fn());
+
+function flushJob() {
+  queued = false;
+  const r = store.saveJob(job());
+  if (r.status === 'saved' || r.status === 'unchanged') saveStatus.unsaved = false;
+  saveStatus.conflict = store.conflict;
+  saveStatus.jobError = r.status === 'error' ? r.error : '';
+  changed();
+  return r;
+}
+function flushShared() {
+  const r = store.saveShared();
+  saveStatus.sharedError = r.status === 'error' ? r.error : '';
+  if (r.changed) showHeroes();
+  changed();
+  return r;
+}
+// Edits made in quick succession are saved together, under the lock shared by all windows.
+let queued = false;
+export function save() {
+  saveStatus.unsaved = true;
+  if (queued) return;
+  queued = true;
+  withLock(locks, flushJob).catch(e => { queued = false; saveStatus.jobError = e.message; changed(); });
+}
+export function retrySave() { save(); withLock(locks, flushShared); }
+
+// Local changes to custom heroes. They're merged with other windows' changes as they're saved.
+const heroListeners = [];
+export const onHeroesChanged = fn => { heroListeners.push(fn); };
+function showHeroes() {
+  const before = JSON.stringify(state.customHeroes);
+  state.customHeroes = store.heroes();
+  fillPool();
+  if (JSON.stringify(state.customHeroes) !== before) heroListeners.forEach(fn => fn());
+}
+export function setHero(name, hero) { store.setHero(name, hero); state.customHeroes = store.heroes(); fillPool(); return withLock(locks, flushShared); }
+export function deleteHero(name) { store.deleteHero(name); state.customHeroes = store.heroes(); return withLock(locks, flushShared); }
+
+// Another window saved something, or this window was in the background and may have missed it.
+export function checkStorage() {
+  store.checkForNewer();
+  saveStatus.conflict = store.conflict;
+  if (!store.conflict && saveStatus.unsaved) save();
+  withLock(locks, flushShared); // reads, merges, and writes only if this window knows something new
+  changed();
+}
+
+// ---------- results that aren't saved ----------
 // candidate (garrison): a search result being checked against the successive rallies.
 const blankSession = () => ({ jobs: {}, lastSearch: null, target: null, candidate: null, chainPlans: null, lastSim: null });
-export const session = { rally: blankSession(), garrison: blankSession() };
-// The epoch changes when all the data is replaced (import, reset). Anything that started in an
-// earlier epoch, such as a screenshot being read, is dropped.
+export let session = blankSession();
+// The epoch changes when the whole job is replaced (newer version loaded, import, reset). Anything
+// that started in an earlier epoch, such as a screenshot being read, is dropped.
 export let epoch = 0;
-// Results are also dropped when something that changes every fight changes (tier mode, fatigue,
-// generation, custom heroes). Searches that were running then are dropped too.
-export function dropResults() {
-  for (const m of Object.keys(session)) session[m] = blankSession();
-}
+// Results are also dropped when a setting that changes every fight changes (tier mode, fatigue,
+// generation). Searches that were running then are dropped too.
+export function dropResults() { session = blankSession(); }
 
-// A running search belongs to the job it started in. `alive()` is false once it's cancelled,
-// replaced, or its results were dropped. Switching jobs doesn't stop it, and its result stays with
-// the job that started it.
-export function startJob(mode, kind) {
-  const own = session[mode];
-  const token = { mode, kind, epoch, progress: 0, alive: () => token.epoch === epoch && session[mode] === own && own.jobs[kind] === token };
-  own.jobs[kind] = token;
+// A running search. `alive()` is false once it's cancelled, replaced, or its results were dropped.
+export function startJob(kind) {
+  const mine = session;
+  const token = { kind, epoch, progress: 0, alive: () => token.epoch === epoch && session === mine && mine.jobs[kind] === token };
+  mine.jobs[kind] = token;
   return token;
 }
-export function endJob(token) {
-  const jobs = session[token.mode].jobs;
-  if (jobs[token.kind] === token) jobs[token.kind] = null;
-}
-export function cancelJob(mode, kind) { session[mode].jobs[kind] = null; }
+export function endJob(token) { if (session.jobs[token.kind] === token) session.jobs[token.kind] = null; }
+export function cancelJob(kind) { session.jobs[kind] = null; }
 
-// ---------- replacing everything ----------
+// ---------- replacing this job ----------
 const replaceListeners = [];
 export const onReplace = fn => { replaceListeners.push(fn); };
-function replaceState(next) {
-  state = next;
+function replaceJob(next) {
+  state[JOB] = next;
   epoch++;
   dropResults();
-  save();
+  fillPool();
   replaceListeners.forEach(fn => fn());
 }
-export function importData(raw) { replaceState(importState(state, raw)); } // throws before changing anything
-export function resetAll() { replaceState({ ...defaultState(), mode: state.mode }); }
+// Reset this page's job. The other job and custom heroes don't change.
+export function resetJob() { replaceJob(defaultJob(JOB)); save(); }
+
+// Conflict choices. Neither does anything unless the user asks.
+export function loadNewer() {
+  return withLock(locks, () => {
+    const r = store.loadNewer();
+    if (r.error) { saveStatus.jobError = `The newer version can't be opened (${r.error}). This window's version hasn't changed.`; changed(); return r; }
+    Object.assign(saveStatus, { conflict: null, jobError: '', unsaved: false });
+    replaceJob(r.job);
+    changed();
+    return r;
+  });
+}
+export function keepMine() {
+  return withLock(locks, () => {
+    const r = store.keepMine(job());
+    if (r.status === 'saved') saveStatus.unsaved = false;
+    saveStatus.conflict = store.conflict;
+    saveStatus.jobError = r.status === 'error' ? r.error : '';
+    changed();
+    return r;
+  });
+}
+// parts and seen: see store.importParts().
+export function importParts(parts, seen) {
+  return withLock(locks, () => {
+    const r = store.importParts(parts, seen);
+    if (r.job) {
+      Object.assign(saveStatus, { conflict: null, jobError: '', unsaved: false });
+      replaceJob(r.job);
+    }
+    if (r.sharedChanged) showHeroes();
+    changed();
+    return r;
+  });
+}
+// Synchronous, because browsers only open a Save window directly from a click.
+export const exportText = () => store.exportText(job());
 
 // ---------- paths ("rally.mine.stats.inf.atk") ----------
 // Names used as path parts (heroes) can contain dots, so encode them with pathKey().
@@ -71,7 +164,8 @@ const own = (o, k) => (o != null && Object.hasOwn(Object(o), k) ? o[k] : undefin
 export const getPath = p => p.split('.').map(decodeKey).reduce(own, state);
 export function setPath(p, v) {
   const ks = p.split('.').map(decodeKey);
-  if (ks.some(k => UNSAFE.has(k))) return false;
+  // Only this page's job can be written, never the other one.
+  if (ks[0] !== JOB || ks.length < 2 || ks.some(k => UNSAFE.has(k))) return false;
   const last = ks.pop();
   const o = ks.reduce((o, k) => (own(o, k) == null ? (o[k] = {}) : o[k]), state);
   o[last] = v;
@@ -84,36 +178,47 @@ export function setPath(p, v) {
 // the list does, so anything that outlives a render should hold { mode, sideId } instead.
 export const SIDE_KEY = /^(?:rally\.(?:mine|enemy)|garrison\.(?:mine|threats\.\d+\.side))(?=\.|$)/;
 export function sideKey(mode, sideId) {
-  if (sideId === 'mine' && state[mode]) return `${mode}.mine`;
+  if (mode !== JOB) return null;
+  if (sideId === 'mine') return `${mode}.mine`;
   if (mode === 'rally') return sideId === 'enemy' ? 'rally.enemy' : null;
-  if (mode !== 'garrison') return null;
   const i = state.garrison.threats.findIndex(t => t.id === sideId);
   return i < 0 ? null : `garrison.threats.${i}.side`;
 }
 export function sideRef(key) {
   const [mode, part, i] = key.split('.');
-  return { mode, sideId: part === 'threats' ? state.garrison.threats[+i]?.id : part };
+  return { mode, sideId: part === 'threats' ? state.garrison?.threats[+i]?.id : part };
 }
 export const sideAt = key => getPath(key);
 // The only place a role is decided: rally.mine and every incoming rally attack; the rest defend.
 export const roleOfKey = key => (key === 'rally.mine' || key.startsWith('garrison.threats.') ? 'rally' : 'garrison');
-export function setSide(key, side) { setPath(key, { ...side, role: roleOfKey(key) }); }
+export function setSide(key, side) { return setPath(key, { ...side, role: roleOfKey(key) }); }
 
 export const activeThreat = () => state.garrison.threats.find(t => t.id === state.garrison.active) || state.garrison.threats[0];
-export const enemyKey = (mode = state.mode) => (mode === 'rally' ? 'rally.enemy' : sideKey('garrison', activeThreat().id));
+export const enemyKey = () => (JOB === 'rally' ? 'rally.enemy' : sideKey('garrison', activeThreat().id));
 
 export function sideLabel(key) {
   if (key === 'rally.mine') return 'My rally';
   if (key === 'rally.enemy') return 'Target garrison';
   if (key === 'garrison.mine') return 'My garrison';
-  return state.garrison.threats[+key.split('.')[2]]?.name || 'Incoming rally';
+  return getPath(key.replace(/\.side$/, '.name')) || 'Incoming rally';
 }
-// Every side in one job, or in both: where screenshots and copies can go.
-export function listSides(mode) {
-  const out = [];
-  if (mode !== 'garrison') out.push('rally.mine', 'rally.enemy');
-  if (mode !== 'rally') out.push('garrison.mine', ...state.garrison.threats.map((_, i) => `garrison.threats.${i}.side`));
-  return out.map(key => ({ key, ...sideRef(key), role: roleOfKey(key), label: sideLabel(key) }));
+// Every side in this job: where screenshots can go.
+export function listSides() {
+  const keys = JOB === 'rally' ? ['rally.mine', 'rally.enemy'] : ['garrison.mine', ...state.garrison.threats.map((_, i) => `garrison.threats.${i}.side`)];
+  return keys.map(key => ({ key, ...sideRef(key), role: roleOfKey(key), label: sideLabel(key) }));
+}
+// Every setup that can be copied from: this job's sides, and the other job's as saved now.
+// → { list: [{ id, job, label, role, side, rev }], error }. rev is null for this job's own sides.
+export function copySources() {
+  const list = listSides().map(x => ({ id: `${JOB}:${x.sideId}`, job: JOB, label: x.label, role: x.role, side: getPath(x.key), rev: null }));
+  const o = store.readOther();
+  if (o.error) return { list, error: o.error };
+  const add = (sideId, label, role, side) => list.push({ id: `${o.name}:${sideId}`, job: o.name, label, role, side, rev: `${o.rev}` });
+  if (o.name === 'rally') { add('mine', 'My rally', 'rally', o.job.mine); add('enemy', 'Target garrison', 'garrison', o.job.enemy); } else {
+    add('mine', 'My garrison', 'garrison', o.job.mine);
+    for (const t of o.job.threats) add(t.id, t.name || 'Incoming rally', 'rally', t.side);
+  }
+  return { list, error: '' };
 }
 
 export function addThreat(side, name) {
@@ -157,7 +262,8 @@ export const onSidePatched = fn => { sideListeners.push(fn); };
 
 // Merge a partial { stats, troops, leaders, tiers, joiners, ... } into a side, for example from
 // a screenshot. Take `mode`, `sideId` and `epoch` when the work STARTS and pass them here, so a
-// slow job can't land on another job, rally or imported setup.
+// slow job can't land on another side, or on a setup that has since been replaced. `mode` must be
+// this page's job.
 //  - Unknown fields are kept, and blanks never replace values (see roles.js mergePatch).
 //  - The role never changes: it belongs to the slot.
 //  - In the rows the patch touches, counts and ratio + march stay in sync, whichever was given.
@@ -180,3 +286,15 @@ export function applySidePatch(mode, sideId, patch, { epoch: startedIn = epoch }
   sideListeners.forEach(fn => fn(key));
   return true;
 }
+
+// ---------- other windows ----------
+window.addEventListener('storage', e => { if (!browserStorage || !e.storageArea || e.storageArea === browserStorage) checkStorage(); });
+for (const type of ['focus', 'pageshow']) window.addEventListener(type, checkStorage);
+// Last chance to save when the page closes: there's no time to wait for a lock, but the revision
+// is still checked.
+window.addEventListener('pagehide', () => { if (saveStatus.unsaved) flushJob(); });
+window.addEventListener('beforeunload', e => { if (saveStatus.unsaved && (saveStatus.conflict || saveStatus.jobError)) { e.preventDefault(); e.returnValue = ''; } });
+
+// First visit: save the new or upgraded job. Shared data saves itself if anything is new.
+if (started.isNew) save();
+withLock(locks, flushShared);

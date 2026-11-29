@@ -1,12 +1,13 @@
-// Starts the app: job switch, tabs, header controls, and the shared event handlers.
-// Each tab's code is in js/ui/. State is in js/state.js.
+// Starts a workspace page (rally.html or garrison.html): tabs, form fields and header controls.
+// The page's <body data-job> decides the job (js/job.js). Each tab's code is in js/ui/. State and
+// saving are in js/state.js.
+import { JOB } from './job.js';
 import { CASUALTY_PRESETS } from './casualties.js';
 import { ratioToTroops } from './army.js';
 import { parseNum, formatQty } from './numfmt.js';
-import { MODES } from './migrate.js';
 import {
-  state, loadInfo, save, getPath, setPath, job, sideAt, rowPath, SIDE_KEY, enemyKey,
-  dropResults, importData, resetAll, onReplace, onSidePatched,
+  save, getPath, setPath, job, sideAt, rowPath, SIDE_KEY, enemyKey, exportText,
+  dropResults, onReplace, onSidePatched, onSaveStatus, onHeroesChanged,
 } from './state.js';
 import { $, esc, opts, actions, keepFocus, toast, MAX_GEN } from './ui/dom.js';
 import { view, nav, TABS, currentSide } from './ui/view.js';
@@ -17,11 +18,21 @@ import { renderSearch } from './ui/search.js';
 import { renderChain, scheduleChain } from './ui/chain.js';
 import { renderDb, loadKingshotPro, setHeroFilter } from './ui/database.js';
 import { bindOcr, resetOcrPanels } from './ui/ocr-panel.js';
+import { renderNotice, openImport, askReset } from './ui/data.js';
 
-// ---------------- jobs and tabs ----------------
+// ---------------- windows ----------------
+// Links between the pages use named windows (target="kingshot-rally" / "kingshot-garrison"). This
+// names the window after the page in it, so this page's link to the other job can't replace it.
+// Also done when coming back with the Back button.
+const nameWindow = () => { window.name = `kingshot-${JOB}`; };
+nameWindow();
+window.addEventListener('pageshow', nameWindow);
+
+// ---------------- tabs ----------------
+let redrawWaiting = false; // see redrawIfSafe
 const RENDER = {
-  enemy: () => (state.mode === 'garrison' ? renderThreats() : renderSide(enemyKey())),
-  mine: () => renderSide(`${state.mode}.mine`),
+  enemy: () => (JOB === 'garrison' ? renderThreats() : renderSide(enemyKey())),
+  mine: () => renderSide(`${JOB}.mine`),
   sim: renderSim, search: renderSearch, chain: renderChain, db: renderDb,
 };
 
@@ -35,14 +46,18 @@ function renderCurrent() {
   }
 }
 
+// The open tab has its own key, not part of the job, so switching tabs can't cause a conflict.
+const TAB_KEY = `kingshot-calc-tab-${JOB}`;
+const savedTab = () => { try { return window.localStorage.getItem(TAB_KEY); } catch { return null; } };
+
 function show(tab) {
-  if (!TABS[state.mode].some(([id]) => id === tab)) tab = 'enemy';
+  redrawWaiting = false; // the tab is about to be drawn with the newest data
+  if (!TABS.some(([id]) => id === tab)) tab = 'enemy';
   view.tab = tab;
-  job().tab = tab;
-  save();
-  $('#tabs').innerHTML = TABS[state.mode].map(([id, label], i) =>
+  try { window.localStorage.setItem(TAB_KEY, tab); } catch { /* only a convenience */ }
+  $('#tabs').innerHTML = TABS.map(([id, label], i) =>
     `<button data-tab="${id}" class="${id === tab ? 'on' : ''}" ${id === tab ? 'aria-current="page"' : ''}>${id === 'db' ? '' : `${i + 1} · `}${label}</button>`).join('');
-  // Clear the other tabs, so nothing from the other job is left behind.
+  // Only the open tab has content. Every tab is redrawn from state when it opens.
   document.querySelectorAll('.tab').forEach(s => {
     const on = s.id === `tab-${tab}`;
     s.classList.toggle('on', on);
@@ -50,26 +65,29 @@ function show(tab) {
   });
   renderCurrent();
 }
-
-function setMode(mode) {
-  if (!MODES.includes(mode)) return;
-  state.mode = mode;
-  document.body.dataset.job = mode;
-  document.querySelectorAll('[data-mode]').forEach(b => {
-    b.classList.toggle('on', b.dataset.mode === mode);
-    b.setAttribute('aria-pressed', String(b.dataset.mode === mode));
-  });
-  document.querySelectorAll('.tab').forEach(s => { s.innerHTML = ''; });
-  show(job().tab);
-}
 nav.show = tab => { show(tab); $(`#tabs [data-tab="${view.tab}"]`)?.focus?.(); };
 nav.renderCurrent = renderCurrent;
 
 function syncHeader() {
-  $('#opt-gen').innerHTML = opts([[0, 'All'], ...Array.from({ length: MAX_GEN }, (_, i) => [i + 1, `Gen ${i + 1}`])], state.maxGen);
-  $('#opt-gen').value = String(+state.maxGen || 0);
-  $('#opt-tiermode').value = state.tierMode || 'blend';
-  $('#opt-fatigue').checked = !!state.fatigue;
+  $('#opt-gen').innerHTML = opts([[0, 'All'], ...Array.from({ length: MAX_GEN }, (_, i) => [i + 1, `Gen ${i + 1}`])], job().maxGen);
+  $('#opt-gen').value = String(+job().maxGen || 0);
+  $('#opt-tiermode').value = job().tierMode || 'blend';
+  $('#opt-fatigue').checked = !!job().fatigue;
+}
+
+// ---------------- custom heroes changed in the other window ----------------
+// They're used straight away, but hero lists are only redrawn when that can't disturb anything:
+// not while a field has focus, an entry is invalid, or a new hero is half typed. Search results
+// are kept, and marked as out of date where they use the old heroes.
+function redrawIfSafe() {
+  if (!redrawWaiting) return;
+  const main = $('main'), active = document.activeElement;
+  if (active?.matches?.('input, select, textarea') && active.closest('main')) return;
+  if (main.querySelector('input.bad')) return; // not just '.bad', which result badges use too
+  if (['#nh-name', '#nh-chance', '#nh-v1', '#nh-v2'].some(id => $(id)?.value)) return;
+  if ($('#search-prog') && !$('#search-prog').hidden) return; // wait for the search to finish
+  redrawWaiting = false;
+  keepFocus(renderCurrent);
 }
 
 // ---------------- form fields ----------------
@@ -112,13 +130,13 @@ document.addEventListener('input', e => {
     if (el.dataset.rerender) renderSide(key); else refreshSide(key);
     return;
   }
-  const [mode, area] = path.split('.');
+  const area = path.split('.')[1];
   if (area === 'casualty' && path.endsWith('.type') && CASUALTY_PRESETS[v]?.attDeadPct != null) {
-    state[mode].casualty.attDeadPct = CASUALTY_PRESETS[v].attDeadPct;
-    state[mode].casualty.defDeadPct = CASUALTY_PRESETS[v].defDeadPct;
+    job().casualty.attDeadPct = CASUALTY_PRESETS[v].attDeadPct;
+    job().casualty.defDeadPct = CASUALTY_PRESETS[v].defDeadPct;
   }
   save();
-  if (el.hasAttribute('data-rename')) { if (path === enemyKey('garrison').replace(/side$/, 'name')) $('[data-threat-title]').textContent = v; return; }
+  if (el.hasAttribute('data-rename')) { if (path === enemyKey().replace(/side$/, 'name')) $('[data-threat-title]').textContent = v; return; }
   if (['data-rerender-search', 'data-rerender-sim', 'data-rerender-chain'].some(a => el.hasAttribute(a))) { renderCurrent(); return; }
   if (area === 'chain') scheduleChain();
   if (area === 'casualty' || area === 'calib') refreshCasualties();
@@ -139,6 +157,7 @@ function toggleHero(el) {
 }
 
 document.addEventListener('focusout', e => {
+  setTimeout(redrawIfSafe, 0); // after focus has moved
   const el = e.target;
   if (!el.matches?.('input.qty[data-parse]')) return;
   const v = parseNum(el.value);
@@ -148,55 +167,46 @@ document.addEventListener('focusout', e => {
 document.addEventListener('click', e => {
   const tab = e.target.closest('[data-tab]');
   if (tab) { show(tab.dataset.tab); $(`#tabs [data-tab="${view.tab}"]`)?.focus?.(); return; }
-  const mode = e.target.closest('[data-mode]');
-  if (mode) { setMode(mode.dataset.mode); return; }
   const a = e.target.closest('[data-act]');
   if (a && actions[a.dataset.act]) actions[a.dataset.act](a.dataset);
 });
 
 // ---------------- header ----------------
-// These change every fight, so earlier results no longer apply.
+// These are saved for this page's job only. They change every fight, so earlier results no longer
+// apply.
 function settingChanged(msg) { dropResults(); save(); keepFocus(renderCurrent); toast(msg); }
-$('#opt-gen').addEventListener('change', e => { state.maxGen = +e.target.value; settingChanged(state.maxGen ? `Showing heroes up to Gen ${state.maxGen}` : 'Showing all generations'); });
+$('#opt-gen').addEventListener('change', e => { job().maxGen = +e.target.value; settingChanged(job().maxGen ? `Showing heroes up to Gen ${job().maxGen}` : 'Showing all generations'); });
 $('#opt-tiermode').addEventListener('change', e => {
-  state.tierMode = e.target.value;
-  settingChanged({ blend: 'Mixed tiers fight as one blended squad', strong: 'Highest tier fights first, then the next batch', weak: 'Lowest tier fights first, then the next batch' }[state.tierMode]);
+  job().tierMode = e.target.value;
+  settingChanged({ blend: 'Mixed tiers fight as one blended squad', strong: 'Highest tier fights first, then the next batch', weak: 'Lowest tier fights first, then the next batch' }[job().tierMode]);
 });
-$('#opt-fatigue').addEventListener('change', e => { state.fatigue = e.target.checked; settingChanged(state.fatigue ? 'Fatigue on' : 'Fatigue off'); });
-$('#btn-reset').addEventListener('click', () => { if (confirm('Reset everything in BOTH jobs (Rally and Garrison) to the defaults? Export first if you want a copy.')) resetAll(); });
-// Export (one block, so it can be replaced). `text` holds both jobs' setups and is built
-// synchronously. Nothing may be awaited before saving: browsers only open a Save window
+$('#opt-fatigue').addEventListener('change', e => { job().fatigue = e.target.checked; settingChanged(job().fatigue ? 'Fatigue on' : 'Fatigue off'); });
+$('#btn-reset').addEventListener('click', askReset);
+// Export (one block, so it can be replaced). `text` has this page's job as it is now, plus the
+// other job and custom heroes read fresh from storage. It's built synchronously. Nothing may be awaited before saving: browsers only open a Save window
 // directly from the click.
 $('#btn-export').addEventListener('click', () => {
-  const text = JSON.stringify(state, null, 2);
+  const text = exportText();
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
   a.download = 'kingshot-rally.json'; a.click();
 });
-$('#btn-import').addEventListener('change', async e => {
+$('#btn-import').addEventListener('change', e => {
   const file = e.target.files[0];
-  if (!file) return;
-  try {
-    const raw = JSON.parse(await file.text());
-    if (!confirm(`Import this file? ${raw?.version ? 'It replaces both the Rally and Garrison setups.' : 'It\'s from an earlier version: it replaces your Rally setup, and keeps your Garrison setup.'}`)) return;
-    importData(raw);
-    toast('Imported');
-  } catch (err) {
-    toast(`Couldn't import that file: ${err instanceof SyntaxError ? 'it isn\'t a JSON export' : err.message} Nothing was changed.`);
-  } finally { e.target.value = ''; }
+  if (file) openImport(file);
+  e.target.value = ''; // so the same file can be chosen again
 });
 
 // ---------------- start ----------------
-onReplace(() => { resetOcrPanels(); syncHeader(); setMode(state.mode); });
-onSidePatched(() => {
-  if (view.tab === 'enemy' && state.mode === 'garrison') renderThreats();
-  else if (view.tab !== 'db') renderCurrent();
-});
+onReplace(() => { resetOcrPanels(); syncHeader(); show(view.tab); });
+onSidePatched(() => { if (view.tab !== 'db') renderCurrent(); });
+onSaveStatus(renderNotice);
+onHeroesChanged(() => { toast('Custom heroes were updated from another window'); redrawWaiting = true; redrawIfSafe(); });
 bindOcr({ currentSide });
 // MERGE NOTE (feat/truegold-widgets): bind the tier pickers here, once, for every side:
 //   bindTierPickers(document, { getPath, onChange: tierChanged, onError: r => toast(`Not supported: ${r}`) });
 // with tierChanged imported from './ui/side.js'.
 syncHeader();
-setMode(state.mode);
-if (loadInfo.warning) toast(loadInfo.warning);
+renderNotice();
+show(savedTab() || 'enemy');
 loadKingshotPro();

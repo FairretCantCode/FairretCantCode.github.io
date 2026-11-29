@@ -123,15 +123,21 @@ details.heropick summary { margin: 0; }
 select.tiersel { font-size: 11px; padding: 1px 3px; width: 86px; }
 @media (max-width: 640px) { select.tiersel { width: 70px; } }
 
-/* ---------- jobs (Rally / Garrison) ---------- */
+/* ---------- Rally and Garrison pages ---------- */
 body { --job: var(--ember); }
 body[data-job="garrison"] { --job: var(--steel); }
-.jobs { display: flex; gap: 4px; padding: 4px; background: var(--surf); border: 1px solid var(--line); border-radius: 10px; }
-.jobs button { display: flex; flex-direction: column; align-items: flex-start; padding: 6px 16px; background: transparent; border: 1px solid transparent; border-radius: 7px; color: var(--ink2); line-height: 1.25; text-align: left; }
-.jobs button b { font-size: 15px; }
-.jobs button span { font-size: 11px; color: var(--ink3); }
-.jobs button.on { background: var(--surf2); border-color: var(--job); color: var(--ink); }
-.jobs button.on span { color: var(--ink2); }
+.joblink { display: flex; flex-direction: column; padding: 8px 14px; background: var(--surf); border: 1px solid var(--line); border-left: 3px solid var(--line); border-radius: 8px; color: var(--ink); font-weight: 600; line-height: 1.3; text-decoration: none; }
+.joblink span { font-size: 12px; font-weight: 400; color: var(--ink2); }
+.joblink:hover { background: var(--surf2); }
+.joblink[data-job="rally"] { border-left-color: var(--ember); }
+.joblink[data-job="garrison"] { border-left-color: var(--steel); }
+.start main { max-width: 640px; padding-top: 8vh; }
+.start h1 { font-size: 24px; }
+.choices { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); margin: 20px 0; }
+.choices .joblink { padding: 20px; font-size: 20px; }
+.choices .joblink span { margin-top: 4px; font-size: 14px; }
+.notice { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; padding: 10px 20px; background: var(--surf2); border-bottom: 1px solid var(--warn); overflow-wrap: anywhere; }
+#import-panel .card { margin-bottom: 14px; }
 .tabs button.on { border-bottom-color: var(--job); }
 
 button:focus-visible, a:focus-visible, summary:focus-visible, .drop:focus-visible,
@@ -168,8 +174,8 @@ select { max-width: 100%; }
 @media (max-width: 640px) {
   .grid { grid-template-columns: minmax(0, 1fr); }
   .top { padding: 12px; }
-  .jobs, .top-actions { width: 100%; }
-  .jobs button { flex: 1; padding: 6px 10px; }
+  .top > .joblink, .top-actions { width: 100%; }
+  .notice { padding: 10px 12px; }
   .tabs { padding: 0 8px; }
   .tabs button { padding: 12px 10px; }
   .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }

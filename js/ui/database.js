@@ -1,7 +1,7 @@
 // Database tab: formula, tiers, op codes, heroes, gear and charms. Moved from app.js with few
 // changes: renderDb, loadKingshotPro, addHero.
 import { TYPES, TYPE_NAMES, TROOP_TIERS, TIER_NAMES, OPS, OP_CODES, LEADER_PRESETS } from '../db.js';
-import { state, save, heroes, dropResults } from '../state.js';
+import { state, heroes, setHero, deleteHero } from '../state.js';
 import { $, fmt, esc, opts, opName, registerActions, toast } from './dom.js';
 
 // ---------------- database ----------------
@@ -63,6 +63,7 @@ mixed tiers   = header setting (not published by Kingshot — compare with your 
       </table></div>
       <p class="small muted">Not in the API: hero stats for each star level (only max-star Expedition %) and combat stats for T6+ troops — the troop table above is from kingshotsim. Your battle report's bonuses already include hero star stats, so the engine doesn't need them.</p>
       <h3 style="margin-top:12px">Add / override a hero (first skill)</h3>
+      <p class="small muted">Custom heroes are shared by the Rally and Garrison pages.</p>
       <div class="row" id="newhero">
         <input type="text" id="nh-name" placeholder="Hero name">
         <select id="nh-cls">${opts(TYPES.map(t => [t, TYPE_NAMES[t]]), 'inf')}</select>
@@ -118,12 +119,11 @@ function addHero() {
   if ($('#nh-op2').value && +$('#nh-v2').value) ops.push([$('#nh-op2').value, lin(+$('#nh-v2').value)]);
   const ch = $('#nh-chance').value;
   const chance = ch === '' ? null : Math.min(100, +ch) / 100;
-  state.customHeroes[name] = { cls: $('#nh-cls').value, rarity: 'epic', gen: 0, skills: [{ name: 'Custom first skill', ops, chance, q: 'ok', note: 'custom' }] };
-  for (const m of ['rally', 'garrison']) if (!Object.hasOwn(state[m].search.pool, name)) state[m].search.pool[name] = { count: 1, level: 5 };
-  dropResults(); save(); renderDb(); toast(`Saved ${name}`);
+  setHero(name, { cls: $('#nh-cls').value, rarity: 'epic', gen: 0, skills: [{ name: 'Custom first skill', ops, chance, q: 'ok', note: 'custom' }] });
+  renderDb(); toast(`Saved ${name}`);
 }
 
 registerActions({
   addhero: addHero,
-  rmhero: ({ h }) => { delete state.customHeroes[h]; dropResults(); save(); renderDb(); },
+  rmhero: ({ h }) => { if (confirm(`Delete the custom hero "${h}"? It's shared, so it's deleted for both Rally and Garrison.`)) { deleteHero(h); renderDb(); } },
 });

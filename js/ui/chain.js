@@ -3,6 +3,7 @@
 // Garrison job: "Hold successive rallies". Waves are copies of incoming rallies, so changing a
 // rally on that tab doesn't change a wave until it's updated.
 import { TYPES } from '../db.js';
+import { JOB } from '../job.js';
 import { marchTroops, sideTroops, tierMix } from '../engine.js';
 import { allocate, mixFromAlloc } from '../army.js';
 import { splitCasualties } from '../casualties.js';
@@ -24,18 +25,18 @@ const snapshot = side => { const c = clone(side); delete c.name; return fightSid
 const waves = () => job().chain.waves;
 const presetBadge = side => { const w = presetWarning(side, 'rally'); return w ? ` <span class="badge warn" title="${esc(w)}">preset overstated</span>` : ''; };
 
-function addWave(mode, side, { name, troops = marchTroops(side).n, mix = tierMix(side) } = {}) {
-  const W = state[mode].chain.waves;
+function addWave(side, { name, troops = marchTroops(side).n, mix = tierMix(side) } = {}) {
+  const W = waves();
   W.push({ name: name || `Wave ${W.length + 1}`, side: snapshot(side), troops: { ...troops }, reinforceTroops: blank(''), mix: clone(mix) });
   save();
-  if (view.tab === 'chain' && state.mode === mode) renderChain();
+  if (view.tab === 'chain') renderChain();
   toast(`Added wave ${W.length} (${trioNames(side)}, ${fmt(sum(troops))} troops)`);
 }
 function addWaveFromResult(i) {
   const found = searchResult(i);
-  if (found?.mode !== 'rally') return;
+  if (JOB !== 'rally' || !found) return;
   const { x, side } = found;
-  addWave('rally', {
+  addWave({
     ...side, leaderPreset: x.preset === 'current' ? side.leaderPreset : x.preset,
     joiners: x.set.map(s => ({ player: '', hero: s.hero, level: s.level, troops: blank(0) })),
   }, { troops: x.split.n, mix: x.mix }); // keeps the tier mix the search used
@@ -45,7 +46,7 @@ function addWaveFromResult(i) {
 export function renderChain() {
   const garrison = state.mode === 'garrison', mode = state.mode;
   const W = waves();
-  const candidate = garrison ? session.garrison.candidate : null;
+  const candidate = garrison ? session.candidate : null;
   const defender = candidate ? candidate.side : garrison ? state.garrison.mine : state.rally.enemy;
   const startD = candidate ? candidate.entry.split.n : marchTroops(defender).n;
   const threat = garrison ? activeThreat() : null;
@@ -105,7 +106,7 @@ export function renderChain() {
   </div>`;
   });
   renderChainResults();
-  if (!garrison) paintProgress(session.rally.jobs.chainopt, 'co-prog');
+  if (!garrison) paintProgress(session.jobs.chainopt, 'co-prog');
 }
 
 let chainTimer = null;
@@ -115,7 +116,7 @@ export function renderChainResults() {
   const out = $('#chain-out');
   if (!out || view.tab !== 'chain') return;
   const garrison = state.mode === 'garrison';
-  const candidate = garrison ? session.garrison.candidate : null;
+  const candidate = garrison ? session.candidate : null;
   const defender = candidate ? candidate.side : garrison ? state.garrison.mine : state.rally.enemy;
   const W = waves();
   if (!W.length) { out.innerHTML = '<h2>Result</h2><p class="muted">Add at least one wave.</p>'; return; }
@@ -225,9 +226,9 @@ function findNext(k) {
   const W = state.rally.chain.waves;
   if (!W[k]) return;
   const prep = prepareChain({ defender: state.rally.enemy, waves: W, heroes: heroes() });
-  session.rally.target = { label: `garrison after wave ${k + 1} (${W[k].name})`, troops: remainingAfter(prep, k, simOpts()) };
-  session.rally.lastSearch = null;
-  cancelJob('rally', 'search');
+  session.target = { label: `garrison after wave ${k + 1} (${W[k].name})`, troops: remainingAfter(prep, k, simOpts()) };
+  session.lastSearch = null;
+  cancelJob('search');
   nav.show('search');
   toast(`Search target set to what's left after wave ${k + 1}. Press "Find a winning rally".`);
 }
@@ -242,18 +243,18 @@ function chainTemplates(n) {
     ? { name: W[i].name, side: clone(W[i].side), capacity: TYPES.reduce((a, t) => a + (+W[i].troops?.[t] || 0), 0), limits: null, mix: W[i].mix ? clone(W[i].mix) : null, reinforceTroops: { ...W[i].reinforceTroops } }
     : { name: `Wave ${i + 1}`, side: snapshot(mine), capacity: own.capacity || sum(sideTroops(mine)), limits: own.limits, rows: own.rows });
 }
-const planSignature = () => JSON.stringify([state.rally.mine, state.rally.enemy, state.rally.chain, state.rally.chainOpt, genPool('rally'), state.customHeroes, simOpts()],
+const planSignature = () => JSON.stringify([state.rally.mine, state.rally.enemy, state.rally.chain, state.rally.chainOpt, genPool(), state.customHeroes, simOpts()],
   (k, v) => (k === 'showAvail' || k === 'entryMode' || k === 'player' ? undefined : v));
 
 function chainOptCard() {
   const o = state.rally.chainOpt;
   const T = chainTemplates(+o.waves || 1);
-  const pool = genPool('rally').filter(p => p.count > 0);
-  const running = !!session.rally.jobs.chainopt;
-  const plans = session.rally.chainPlans;
+  const pool = genPool().filter(p => p.count > 0);
+  const running = !!session.jobs.chainopt;
+  const plans = session.chainPlans;
   return `<div class="card wide">
     <h2>Optimize the chain</h2>
-    <p class="small muted">Finds the joiners and troop split for <b>every wave</b> that break the garrison with the fewest losses on your side. If no plan can, it finds the one that leaves the least standing. A draw isn't a break, so it ranks below any plan that breaks it. Each wave keeps its leader account (stats, leader trio), size and reinforcements from the waves above. Extra waves use "My rally". Joiners come from the manual pool on "Find a winning rally" (${pool.length} heroes, ${fmt(pool.reduce((a, p) => a + p.count, 0))} players${+state.maxGen ? `, up to Gen ${+state.maxGen}` : ''}).</p>
+    <p class="small muted">Finds the joiners and troop split for <b>every wave</b> that break the garrison with the fewest losses on your side. If no plan can, it finds the one that leaves the least standing. A draw isn't a break, so it ranks below any plan that breaks it. Each wave keeps its leader account (stats, leader trio), size and reinforcements from the waves above. Extra waves use "My rally". Joiners come from the manual pool on "Find a winning rally" (${pool.length} heroes, ${fmt(pool.reduce((a, p) => a + p.count, 0))} players${+job().maxGen ? `, up to Gen ${+job().maxGen}` : ''}).</p>
     <div class="row small" style="margin:8px 0">
       <label>Waves <select data-bind="rally.chainOpt.waves" data-num data-rerender-chain>${opts([1, 2, 3, 4].map(v => [v, v === 1 ? '1 (single rally)' : v]), o.waves)}</select></label>
       <label class="chk"><input type="radio" name="co-shared" data-bind="rally.chainOpt.shared" value="1" data-bool ${o.shared ? 'checked' : ''}> Double rally: each player joins one wave only</label>
@@ -269,7 +270,7 @@ function chainOptCard() {
 }
 
 async function runChainOpt() {
-  if (session.rally.jobs.chainopt) return;
+  if (session.jobs.chainopt) return;
   const defender = clone(state.rally.enemy), H = heroes(), o = { ...state.rally.chainOpt };
   if (!sum(marchTroops(defender).n)) { toast('Give the target garrison some troops first'); return; }
   const templates = chainTemplates(+o.waves || 1);
@@ -277,13 +278,13 @@ async function runChainOpt() {
   const bad = templates.find(t => presetWarning(t.side, 'rally'));
   if (bad) { toast(`${bad.name} can't be optimized. ${presetWarning(bad.side, 'rally')}`); return; }
   const signature = planSignature();
-  const token = startJob('rally', 'chainopt');
-  session.rally.chainPlans = null;
+  const token = startJob('chainopt');
+  session.chainPlans = null;
   renderChain();
   const t0 = performance.now();
   try {
     const plans = await optimizeChain({
-      defender, templates, heroes: H, pool: genPool('rally'), shared: !!o.shared, step: +o.step || 20, opts: simOpts(),
+      defender, templates, heroes: H, pool: genPool(), shared: !!o.shared, step: +o.step || 20, opts: simOpts(),
       onProgress: p => { token.progress = p; if (token.alive() && view.tab === 'chain') paintProgress(token, 'co-prog'); },
       shouldStop: () => !token.alive(),
     });
@@ -296,17 +297,17 @@ async function runChainOpt() {
         const mc = chainMonteCarlo(prepareChain({ defender, waves: list, heroes: H }), 200, { ...simOpts(), seed: DEFAULT_SEED });
         return { ...p, waves: list, winP: mc.winByWave.at(-1) ?? 0, drawP: mc.drawByWave.at(-1) ?? 0 };
       });
-      session.rally.chainPlans = {
+      session.chainPlans = {
         list: top, signature, start: sum(marchTroops(defender).n),
         info: `${o.waves} wave${o.waves > 1 ? 's' : ''} · ${o.shared ? 'double rally (each player joins one wave)' : 'successive (players rejoin)'} · ${fmt((performance.now() - t0) / 1000, 1)}s`,
       };
-      if (state.mode !== 'rally') toast('The rally chain plans are ready in the Rally job.');
+      if (view.tab !== 'chain') toast('The rally chain plans are ready.');
     }
   } catch (e) {
     if (token.alive()) toast(`The optimizer failed: ${e.message}`);
   } finally {
     endJob(token);
-    if (state.mode === 'rally' && view.tab === 'chain') renderChain();
+    if (view.tab === 'chain') renderChain();
   }
 }
 
@@ -338,8 +339,8 @@ function planHtml({ list, info, start, signature }) {
 }
 
 function usePlan(i) {
-  const p = session.rally.chainPlans?.list[i];
-  if (!p || state.mode !== 'rally') return;
+  const p = session.chainPlans?.list[i];
+  if (!p) return;
   if (state.rally.chain.waves.length && !confirm('Replace the current waves with this plan?')) return;
   state.rally.chain.waves = p.waves.map(w => clone(w));
   save();
@@ -351,8 +352,8 @@ function usePlan(i) {
 const edit = fn => ({ i }) => { const W = waves(), k = +i; if (W[k] && fn(W, k) !== false) { save(); renderChain(); } };
 registerActions({
   addwave: () => {
-    if (state.mode === 'rally') addWave('rally', fightSide(state.rally.mine, 'rally'));
-    else { const t = activeThreat(); addWave('garrison', fightSide(t.side, 'rally'), { name: t.name }); }
+    if (state.mode === 'rally') addWave(fightSide(state.rally.mine, 'rally'));
+    else { const t = activeThreat(); addWave(fightSide(t.side, 'rally'), { name: t.name }); }
   },
   addwaveres: ({ i }) => addWaveFromResult(+i),
   dupwave: edit((W, k) => { W.splice(k + 1, 0, { ...clone(W[k]), name: `${W[k].name} (copy)` }); }),
@@ -365,7 +366,7 @@ registerActions({
   }),
   loadwave: ({ i }) => {
     const w = state.rally.chain.waves[+i];
-    if (state.mode !== 'rally' || !w || !confirm('Replace the setup on "My rally" with this wave? (To keep the current setup, add it as a wave first.)')) return;
+    if (!w || !confirm('Replace the setup on "My rally" with this wave? (To keep the current setup, add it as a wave first.)')) return;
     setSide('rally.mine', { ...clone(w.side), name: state.rally.mine.name });
     syncRatio('rally.mine');
     save();
@@ -374,7 +375,7 @@ registerActions({
   },
   wavetothreat: ({ i }) => {
     const w = state.garrison.chain.waves[+i];
-    if (state.mode !== 'garrison' || !w) return;
+    if (!w) return;
     const t = addThreat(clone(w.side), w.name);
     nav.show('enemy');
     toast(`Copied into a new incoming rally, "${t.name}". The wave itself hasn't changed.`);
@@ -382,12 +383,11 @@ registerActions({
   clearchain: () => { if (confirm('Remove all waves?')) { job().chain.waves = []; save(); renderChain(); } },
   findnext: ({ k }) => findNext(+k),
   optchain: () => { runChainOpt(); },
-  cancelopt: () => { cancelJob('rally', 'chainopt'); renderChain(); },
+  cancelopt: () => { cancelJob('chainopt'); renderChain(); },
   useplan: ({ i }) => usePlan(+i),
-  clearcandidate: () => { session.garrison.candidate = null; renderChain(); },
+  clearcandidate: () => { session.candidate = null; renderChain(); },
   searchwaves: () => {
-    if (state.mode !== 'garrison') return;
-    if (session.garrison.jobs.search) { toast('A garrison search is already running. Cancel it or wait for it to finish.'); nav.show('search'); return; }
+    if (session.jobs.search) { toast('A garrison search is already running. Cancel it or wait for it to finish.'); nav.show('search'); return; }
     state.garrison.search.objective = 'waves';
     save();
     nav.show('search');

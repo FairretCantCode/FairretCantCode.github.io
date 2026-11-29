@@ -34,7 +34,7 @@ export function renderThreats() {
     <h2 class="section">Editing: <span data-threat-title>${esc(cur.name)}</span></h2>
     <div id="threat-editor"></div>`;
   });
-  renderSide(enemyKey('garrison'));
+  renderSide(enemyKey());
 }
 
 registerActions({

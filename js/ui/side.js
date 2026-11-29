@@ -13,13 +13,14 @@ import { troopsToRatio } from '../army.js';
 import { fightSide, copyAccount, copySetup } from '../roles.js';
 import { presetOptions, presetWarning } from '../presets.js';
 import {
-  state, save, heroes, getPath, setPath, pathKey, sideAt, setSide, sideRef, sideLabel, roleOfKey,
-  listSides, activeThreat, rowPath,
+  job, save, heroes, getPath, setPath, pathKey, sideAt, setSide, sideRef, sideLabel, roleOfKey,
+  copySources, activeThreat, rowPath,
 } from '../state.js';
 import {
   $, fmt, esc, sum, tname, numIn, opts, opName, famTable, firstEff, genOk, genTag, withCurrent,
   keepFocus, registerActions, toast,
 } from './dom.js';
+import { JOB, OTHER_JOB, JOB_NAMES } from '../job.js';
 import { mountOcrPanel } from './ocr-panel.js';
 import { view } from './view.js';
 
@@ -28,7 +29,7 @@ export const warnBox = text => (text ? `<p class="note warnbox" role="note">${es
 // Where a side's editor is on screen, or null if it isn't shown.
 export function sideRoot(key) {
   const { mode, sideId } = sideRef(key);
-  if (mode !== state.mode) return null;
+  if (mode !== JOB) return null;
   if (sideId === 'mine') return view.tab === 'mine' ? $('#tab-mine') : null;
   if (view.tab !== 'enemy') return null;
   if (mode === 'rally') return $('#tab-enemy');
@@ -67,7 +68,7 @@ export function renderSide(key) {
           ${h ? `<tr><td></td><td colspan="2" class="muted">${h.skills.slice(0, n).map((sk, k) => `${esc(sk.name)}: ${esc(describeSkill(sk, L.lv[k], OPS))}${sk.q === 'approx' ? ' <span class="badge warn" title="' + esc(sk.note) + '">approx</span>' : ''}`).join('<br>')}</td></tr>` : ''}`; }).join('')}
       </table>
       <label class="small" style="display:block;margin-top:8px">Or use a kingshotsim full-kit preset (includes widgets, replaces the heroes above)
-        <select data-bind="${key}.leaderPreset" data-rerender="${key}">${opts(presetOptions(roleOfKey(key), s.leaderPreset, { maxGen: state.maxGen, heroes: H }), s.leaderPreset)}</select></label>
+        <select data-bind="${key}.leaderPreset" data-rerender="${key}">${opts(presetOptions(roleOfKey(key), s.leaderPreset, { maxGen: job().maxGen, heroes: H }), s.leaderPreset)}</select></label>
       ${warnBox(presetWarning(s, roleOfKey(key)))}
       <details ${Object.values(s.leaderOps || {}).some(v => +v) ? 'open' : ''}>
         <summary>Extra / custom skill ops (widgets, other heroes) — adds to the trio</summary>
@@ -293,25 +294,30 @@ export function tierChanged(path, id, key) {
   renderSide(key);
 }
 
-// ---------- copy from another side ----------
-const copySource = { rally: {}, garrison: {} }; // chosen source per destination (not saved)
-const destId = key => { const r = sideRef(key); return [r.mode, r.sideId]; };
-const jobName = mode => (mode === 'rally' ? 'Rally' : 'Garrison');
+// ---------- copy from another setup ----------
+// Chosen source for each destination: { id, rev }. rev is the other job's revision shown in the
+// preview (null for this job's own sides), so a copy is never made from data that wasn't shown.
+const copySource = {};
+const destId = key => sideRef(key).sideId;
 
 function copyCard(key) {
-  const [mode, id] = destId(key);
-  const sources = listSides().filter(x => x.key !== key);
-  const pick = sources.find(x => `${x.mode}:${x.sideId}` === copySource[mode][id]);
+  const own = `${JOB}:${destId(key)}`;
+  const { list, error } = copySources();
+  const sources = list.filter(x => x.id !== own);
+  const chosen = copySource[destId(key)];
+  const pick = chosen && sources.find(x => x.id === chosen.id);
+  if (pick) chosen.rev = pick.rev;
   return `<div class="card">
       <h2>Copy from another setup</h2>
-      <p class="muted small">The Rally and Garrison jobs keep separate setups, so nothing is shared unless you copy it here.</p>
-      <div class="row small"><label>Copy from <select data-copysrc="${key}">${opts([['', 'choose…'], ...sources.map(x => [`${x.mode}:${x.sideId}`, `${jobName(x.mode)}: ${x.label}`])], pick ? copySource[mode][id] : '')}</select></label></div>
-      ${pick ? `${copyPreview(sideAt(pick.key), sideAt(key))}
+      <p class="muted small">The Rally and Garrison pages keep separate setups. You can copy one into this setup. ${JOB_NAMES[OTHER_JOB]} setups are read as they're saved now and never changed.</p>
+      ${error ? warnBox(`The ${JOB_NAMES[OTHER_JOB]} setups can't be read: ${error}.`) : ''}
+      <div class="row small"><label>Copy from <select data-copysrc="${key}">${opts([['', 'choose…'], ...sources.map(x => [x.id, `${JOB_NAMES[x.job]}: ${x.label}`])], pick ? pick.id : '')}</select></label></div>
+      ${pick ? `${copyPreview(pick.side, sideAt(key))}
       <div class="row small">
         <button class="ghost small" data-act="copyaccount" data-key="${key}">Copy account stats</button>
         <button class="ghost small" data-act="copysetup" data-key="${key}">Copy whole setup</button>
       </div>
-      <p class="muted small"><b>Account stats</b>: default tiers, bonuses, hero stats, gear and passives. <b>Whole setup</b>: also leader heroes, joiners and troops. The territory setting never changes, nor does attacking or defending.${roleOfKey(pick.key) !== roleOfKey(key) ? ' Capacity isn\'t copied between a rally and a garrison.' : ''}</p>` : ''}
+      <p class="muted small"><b>Account stats</b>: default tiers, bonuses, hero stats, gear and passives. <b>Whole setup</b>: also leader heroes, joiners and troops. The territory setting never changes, nor does attacking or defending.${pick.role !== roleOfKey(key) ? ' Capacity isn\'t copied between a rally and a garrison.' : ''}</p>` : ''}
     </div>`;
 }
 
@@ -326,23 +332,27 @@ function copyPreview(from, to) {
     </table></div>`;
 }
 
-export function chooseCopySource(key, value) {
-  const [mode, id] = destId(key);
-  copySource[mode][id] = value;
+export function chooseCopySource(key, id) {
+  copySource[destId(key)] = id ? { id, rev: null } : undefined;
   renderSide(key);
 }
 
 function copyInto(key, whole) {
-  const [mode, id] = destId(key);
-  const src = listSides().find(x => x.key !== key && `${x.mode}:${x.sideId}` === copySource[mode][id]);
-  if (!src) { toast('That setup no longer exists. Choose another one.'); renderSide(key); return; }
-  const from = sideAt(src.key), role = roleOfKey(key), otherRole = roleOfKey(src.key) !== role;
+  const chosen = copySource[destId(key)];
+  const find = () => chosen && copySources().list.find(x => x.id === chosen.id);
+  const moved = src => !src || src.rev !== chosen.rev;
+  const tellMoved = src => { toast(src ? 'That setup has changed in the other window. The preview now shows the new values. Check them and copy again.' : 'That setup can\'t be found any more. Choose another one.'); renderSide(key); };
+  const src = find();
+  if (moved(src)) { tellMoved(src); return; }
+  const role = roleOfKey(key), otherRole = src.role !== role, from = src.side;
   const notes = [];
   if (from.statMode !== 'build') notes.push('These are battle-report totals, so they include the source\'s own leader heroes. If the leaders differ, the totals will be off.');
   if (otherRole && from.widgetInReport) notes.push('The totals include a widget skill that doesn\'t work in the other role.');
   const next = whole ? copySetup(from, sideAt(key), role) : copyAccount(from, sideAt(key));
   if (whole && presetWarning(next, role)) notes.push(presetWarning(next, role));
-  if (!confirm([`Replace ${whole ? 'the whole setup' : 'the account stats'} of "${sideLabel(key)}" with "${src.label}" (${jobName(src.mode)} job)?`, ...notes].join('\n\n'))) return;
+  if (!confirm([`Replace ${whole ? 'the whole setup' : 'the account stats'} of "${sideLabel(key)}" with "${src.label}" (${JOB_NAMES[src.job]})?`, ...notes].join('\n\n'))) return;
+  const still = find(); // it may have changed while the question was open
+  if (moved(still)) { tellMoved(still); return; }
   setSide(key, next);
   save();
   renderSide(key);

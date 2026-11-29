@@ -1,7 +1,7 @@
 // Search tab for both jobs: "Find a winning rally" and "Find a winning garrison".
-// A search runs on a snapshot of its inputs. Its result is kept in session[mode] for the job that
-// started it, so switching jobs mid-search can't show or apply it in the other one.
+// A search runs on a snapshot of its inputs. Results belong to this page only.
 import { TYPES, LEADER_PRESETS } from '../db.js';
+import { JOB } from '../job.js';
 import { getHero, isNoop } from '../heroes-data.js';
 import { prepareSide, sideTroops } from '../engine.js';
 import { armyLimits, feasibleSplit, allocate, mixFromAlloc, ownedHeroes } from '../army.js';
@@ -13,7 +13,7 @@ import { searchSide, SearchStopped, prepareEntry, minSizeFor, ARCHETYPES, DEFAUL
 import { rosterPoolByLevel, matchRoster } from '../roster.js';
 import { fightSide, clone } from '../roles.js';
 import { presetAllowed, presetGen, presetWarning, trioAllowed, PRESET_IDS, presetFitsRole } from '../presets.js';
-import { state, save, job, session, heroes, simOpts, pathKey, syncRatio, startJob, endJob, cancelJob } from '../state.js';
+import { state, save, job, session, heroes, simOpts, pathKey, setSide, syncRatio, startJob, endJob, cancelJob } from '../state.js';
 import {
   $, fmt, pct, esc, sum, tname, numIn, opts, splitBar, typeTroops, firstEff, genOk, heroTags, trioNames,
   keepFocus, registerActions, toast,
@@ -35,15 +35,15 @@ export function actualArmy(side) {
   return { limits: L.limits, capacity: L.capacity, cap: L.cap, rows: L.rows };
 }
 // The manual joiner pool, minus heroes above the server generation.
-export function genPool(mode) {
+export function genPool() {
   const H = heroes();
-  return Object.entries(job(mode).search.pool)
+  return Object.entries(job().search.pool)
     .filter(([hero]) => !H[hero] || genOk(H[hero]))
     .map(([hero, p]) => ({ hero, count: +p?.count || 0, level: +p?.level || 5 }));
 }
 // Leader trios this job may try: the user's own, plus the presets that fit its role.
 function trioChoices(mode) {
-  const J = job(mode), role = roleOf(mode), o = { maxGen: state.maxGen, heroes: heroes() };
+  const J = job(), role = roleOf(mode), o = { maxGen: job().maxGen, heroes: heroes() };
   return ['current', ...PRESET_IDS.filter(p => presetFitsRole(p, role))].map(id => ({
     id, ok: trioAllowed(id, J.mine, role, o),
     label: id === 'current' ? `Your trio (${trioNames(J.mine)})` : `${LEADER_PRESETS[id].label}, kingshotsim full-kit preset`,
@@ -55,7 +55,7 @@ function trioChoices(mode) {
 function buildScenario(mode, H) {
   const o = simOpts();
   if (mode === 'rally') {
-    const target = session.rally.target;
+    const target = session.target;
     const D = prepareSide(fightSide(state.rally.enemy, 'garrison'), H, target?.troops);
     if (!sum(D.troops)) return { error: target ? 'The garrison is already empty after that wave' : 'Give the target garrison some troops first' };
     return { scenario: rallyScenario(D, o), label: target ? target.label : 'Target garrison', warnings: warn([['Target garrison', state.rally.enemy, 'garrison']]) };
@@ -77,12 +77,12 @@ function buildScenario(mode, H) {
 const warn = list => list.map(([name, side, role]) => [name, presetWarning(side, role)]).filter(([, w]) => w).map(([name, w]) => `${name}: ${w}`);
 
 // Everything a result depends on, to tell whether the inputs have changed since a search.
-const IGNORED = new Set(['showAvail', 'entryMode', 'name', 'player', 'tab']);
+const IGNORED = new Set(['showAvail', 'entryMode', 'name', 'player']);
 function inputSignature(mode) {
-  const J = job(mode), kind = mode === 'garrison' ? J.search.objective : 'rally';
-  const foes = kind === 'rally' ? [J.enemy, session.rally.target?.troops] : kind === 'waves' ? J.chain.waves
+  const J = job(), kind = mode === 'garrison' ? J.search.objective : 'rally';
+  const foes = kind === 'rally' ? [J.enemy, session.target?.troops] : kind === 'waves' ? J.chain.waves
     : J.threats.filter(t => (kind === 'single' ? t.id === J.search.single : t.on));
-  return JSON.stringify([J.mine, foes, J.search, state.customHeroes, state.maxGen, simOpts()], (k, v) => (IGNORED.has(k) ? undefined : v));
+  return JSON.stringify([J.mine, foes, J.search, state.customHeroes, job().maxGen, simOpts()], (k, v) => (IGNORED.has(k) ? undefined : v));
 }
 
 // ---------- page ----------
@@ -91,8 +91,8 @@ export function renderSearch() {
   const J = job(), S = J.search, H = heroes();
   const actual = actualArmy(J.mine);
   const n = sideTroops(J.mine);
-  const target = session.rally.target;
-  const running = !!session[mode].jobs.search;
+  const target = session.target;
+  const running = !!session.jobs.search;
   const noun = garrison ? 'garrison' : 'rally';
   const currentWarning = presetWarning(J.mine, roleOf(mode));
   keepFocus(() => {
@@ -123,7 +123,7 @@ export function renderSearch() {
     </div>
     <div class="card">
       <h2>Joiners you can call in</h2>
-      ${+state.maxGen ? `<p class="small t-cav">Server gen ${+state.maxGen}: later-generation heroes are hidden and not searched.</p>` : ''}
+      ${+job().maxGen ? `<p class="small t-cav">Server gen ${+job().maxGen}: later-generation heroes are hidden and not searched.</p>` : ''}
       <div class="row small" style="margin-bottom:6px">
         <label class="chk"><input type="radio" name="${mode}-poolsrc" data-bind="${mode}.search.poolSource" value="manual" data-rerender-search ${S.poolSource !== 'roster' ? 'checked' : ''}> Manual pool</label>
         <label class="chk"><input type="radio" name="${mode}-poolsrc" data-bind="${mode}.search.poolSource" value="roster" data-rerender-search ${S.poolSource === 'roster' ? 'checked' : ''}> My ${noun}'s joiners (heroes each one owns, one hero per player)</label>
@@ -145,12 +145,12 @@ export function renderSearch() {
     </div>
   </div>`;
   });
-  paintProgress(session[mode].jobs.search, 'search-prog');
+  paintProgress(session.jobs.search, 'search-prog');
   renderResults();
 }
 
 export function paintProgress(token, id) {
-  const bar = token && token.mode === state.mode ? $(`#${id} > div`) : null;
+  const bar = token ? $(`#${id} > div`) : null;
   if (bar) bar.style.width = `${token.progress * 100}%`;
 }
 
@@ -168,7 +168,7 @@ function goalCard(J) {
 }
 
 function rosterSummary(mode) {
-  const list = job(mode).mine.joiners;
+  const list = job().mine.joiners;
   if (!list.length) return `<p class="small muted">No joiners on "${mineName(mode)}" yet.</p>`;
   return `<p class="small muted">Each joiner can be given any hero they own (set under <b>Availability</b> on "${mineName(mode)}", or their picked hero), at their own skill level. Nobody is given two heroes.</p>
     <div class="tablewrap"><table class="small">${list.map((j, i) => `<tr><td>${esc(j.player || 'Joiner ' + (i + 1))}</td><td>lvl ${esc(j.level)}</td><td>${heroTags(ownedHeroes(j))}</td></tr>`).join('')}</table></div>`;
@@ -177,7 +177,7 @@ function rosterSummary(mode) {
 // ---------- running ----------
 async function runSearch() {
   const mode = state.mode, J = job(), S = J.search;
-  if (session[mode].jobs.search) return;
+  if (session.jobs.search) return;
   const H = heroes(), role = roleOf(mode);
   const built = buildScenario(mode, H);
   if (built.error) { toast(built.error); return; }
@@ -191,12 +191,12 @@ async function runSearch() {
   const capacity = useActual ? army.capacity : (+S.capacity || sum(sideTroops(side)) || 100000);
   const limits = useActual ? army.limits : clone(S.limits);
   if (!(capacity > 0)) { toast(`Add troops on "${mineName(mode)}", or untick "Use the real army"`); return; }
-  const pool = roster ? rosterPoolByLevel(side.joiners).filter(p => !H[p.hero] || genOk(H[p.hero])) : genPool(mode);
+  const pool = roster ? rosterPoolByLevel(side.joiners).filter(p => !H[p.hero] || genOk(H[p.hero])) : genPool();
   if (roster && !pool.length) { toast('No joiner has a usable hero: pick heroes, or tick "heroes they can bring" under Availability'); return; }
   const signature = inputSignature(mode);
 
-  const token = startJob(mode, 'search');
-  session[mode].lastSearch = null;
+  const token = startJob('search');
+  session.lastSearch = null;
   renderSearch();
   const t0 = performance.now();
   try {
@@ -211,26 +211,22 @@ async function runSearch() {
       shouldStop: () => !token.alive(),
     });
     if (!token.alive()) return;
-    session[token.mode].lastSearch = {
-      mode: token.mode, role, out, side, rows: army.rows, roster, useActual, capacity, signature,
+    session.lastSearch = {
+      mode, role, out, side, rows: army.rows, roster, useActual, capacity, signature,
       scenario: built.scenario, label: built.label, warnings: built.warnings, heroes: H,
       seconds: (performance.now() - t0) / 1000,
     };
-    if (state.mode !== token.mode) toast(`The ${token.mode === 'rally' ? 'Rally' : 'Garrison'} search is done. Its results are in that job.`);
+    if (view.tab !== 'search') toast(`The search is done. Its results are on "${mode === 'rally' ? 'Find a winning rally' : 'Find a winning garrison'}".`);
   } catch (e) {
     if (!(e instanceof SearchStopped) && token.alive()) toast(`The search failed: ${e.message}`);
   } finally {
     endJob(token);
-    if (state.mode === token.mode && view.tab === 'search') renderSearch();
+    if (view.tab === 'search') renderSearch();
   }
 }
 
 // ---------- results ----------
-// Only ever this job's own results.
-function currentResult() {
-  const L = session[state.mode].lastSearch;
-  return L?.mode === state.mode ? L : null;
-}
+const currentResult = () => session.lastSearch;
 const isStale = L => L.signature !== inputSignature(L.mode);
 const chanceOf = x => x.chance || x.extra;
 const leadersOf = (L, x) => esc(x.preset === 'current' ? trioNames(L.side) : presetName(x.preset));
@@ -343,7 +339,7 @@ export function renderResults() {
   const L = currentResult();
   if (!L) {
     box.innerHTML = '';
-    if (info) info.textContent = session[state.mode].jobs.search ? 'Searching… You can switch tabs or jobs while it runs.' : '';
+    if (info) info.textContent = session.jobs.search ? 'Searching… You can use other tabs while it runs.' : '';
     return;
   }
   const { out } = L, kind = L.scenario.kind, garrison = L.mode === 'garrison';
@@ -428,13 +424,13 @@ function checkResult(i) {
   }, 10);
 }
 
-// Load a result into this job's own side. Heroes go to players who can bring them, and troops
+// Load a result into this page's own side. Heroes go to players who can bring them, and troops
 // are split within each player's limits as they were when the search ran.
 function applyResult(i) {
   const L = currentResult(), x = L?.out.results[i];
   if (!x) return;
-  const key = `${L.mode}.mine`;
-  const mine = state[L.mode].mine;
+  const key = `${JOB}.mine`;
+  const mine = job().mine;
   const H = heroes();
   const chosen = x.set.filter(s => !isNoop(getHero(H, s.hero)));
   // After "Use", joiners' picked heroes change. Match against who they were during the search,
@@ -471,7 +467,7 @@ function applyResult(i) {
     for (const j of next.joiners) for (const t of TYPES) js[t] += +j.troops?.[t] || 0;
     next.leaderTroops = Object.fromEntries(TYPES.map(t => [t, Math.max(0, x.split.n[t] - js[t])]));
   }
-  state[L.mode].mine = { ...next, role: L.role };
+  setSide(key, next);
   syncRatio(key);
   save();
   renderResults();
@@ -493,8 +489,8 @@ const sameResult = (a, b) => a.length === b.length && a.every((v, i) => Math.abs
 // Test a garrison result against the successive rallies, without loading it into My garrison.
 function checkWaves(i) {
   const L = currentResult(), x = L?.out.results[i];
-  if (L?.mode !== 'garrison' || !x) return;
-  session.garrison.candidate = { label: `search result ${i + 1} (${x.joiners.join(', ') || 'no joiners'})`, side: L.side, entry: x };
+  if (JOB !== 'garrison' || !x) return;
+  session.candidate = { label: `search result ${i + 1} (${x.joiners.join(', ') || 'no joiners'})`, side: L.side, entry: x };
   nav.show('chain');
   if (!state.garrison.chain.waves.length) toast('Add the waves this garrison should face');
 }
@@ -502,15 +498,15 @@ function checkWaves(i) {
 // For the chain tab: result i of this job, with the side it was found for.
 export function searchResult(i) {
   const L = currentResult(), x = L?.out.results[i];
-  return x ? { x, side: L.side, mode: L.mode } : null;
+  return x ? { x, side: L.side } : null;
 }
 export function startSearch() { return runSearch(); }
 
 registerActions({
   search: () => { runSearch(); },
-  cancelsearch: () => { cancelJob(state.mode, 'search'); renderSearch(); },
+  cancelsearch: () => { cancelJob('search'); renderSearch(); },
   wr: ({ i }) => checkResult(+i),
   applyres: ({ i }) => applyResult(+i),
   checkwaves: ({ i }) => checkWaves(+i),
-  cleartarget: () => { session.rally.target = null; session.rally.lastSearch = null; cancelJob('rally', 'search'); renderSearch(); },
+  cleartarget: () => { session.target = null; session.lastSearch = null; cancelJob('search'); renderSearch(); },
 });

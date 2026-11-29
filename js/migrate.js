@@ -1,20 +1,23 @@
-// State shape, defaults and migration. Pure: no DOM, no storage, and the input is never changed.
+// Job data: shape, defaults, filling gaps, and reading old saves and files. Pure: no DOM, no
+// storage, and the input is never changed. Each job is saved separately (storage.js).
 //
-// v2 shape
-//   version, mode: 'rally' | 'garrison'
-//   shared:   customHeroes, fatigue, maxGen, tierMode
-//   rally:    { mine (role rally), enemy (role garrison), chain, chainOpt, search, casualty, calib, tab }
-//   garrison: { mine (role garrison), threats: [{ id, name, on, weight, side (role rally) }],
-//               active, nextThreatId, chain, search, simThreat, casualty, calib, tab }
-// v1 (saves and exports without `version`, with top-level target/attacker) becomes the rally job.
+// rally:    { mine (role rally), enemy (role garrison), chain, chainOpt, search, casualty, calib }
+// garrison: { mine (role garrison), threats: [{ id, name, on, weight, side (role rally) }],
+//             active, nextThreatId, simThreat, chain, search, casualty, calib }
+// Both also have their own settings: fatigue, maxGen, tierMode.
+// Custom heroes are the only data the two jobs share.
+//
+// The old app's save (v1: no `version`, with top-level target/attacker) becomes the rally job. Its
+// custom heroes and any fields this version doesn't know go to the shared data. A new garrison job
+// starts with v1's settings (fatigue, maxGen, tierMode).
 import { TYPES } from './db.js';
 import { HERO_DB } from './heroes-data.js';
 import { DEFAULT_CASUALTY } from './casualties.js';
 import { clone } from './roles.js';
 import { upgradeSide } from './side-upgrade.js';
 
-export const STATE_VERSION = 2;
-export const MODES = ['rally', 'garrison'];
+export const VERSION = 3;
+export const JOBS = ['rally', 'garrison'];
 const isObj = v => v != null && typeof v === 'object' && !Array.isArray(v);
 
 // ---------- defaults ----------
@@ -65,35 +68,33 @@ const blankRally = name => newSide(name, { inf: 0, cav: 0, arc: 0 }, [0, 0, 0, 0
 const defaultCasualty = () => ({ ...DEFAULT_CASUALTY });
 const defaultCalib = () => ({ dead: '', severe: '', light: '' });
 
-export const defaultRallyJob = () => ({
+const defaultSettings = () => ({
+  fatigue: false,
+  maxGen: 0, // 0 = all generations
+  tierMode: 'blend', // mixed tiers: 'blend' | 'strong' | 'weak'
+});
+const SETTINGS = Object.keys(defaultSettings());
+
+const defaultRallyJob = () => ({
+  ...defaultSettings(),
   mine: defaultRallySide('Your rally'),
   enemy: defaultGarrisonSide('Target garrison'),
   chain: { waves: [] },
   chainOpt: { waves: 2, shared: true, step: 20 },
   search: defaultSearch(),
   casualty: defaultCasualty(), calib: defaultCalib(),
-  tab: 'enemy',
 });
 export const newThreat = (id, name, side) => ({ id, name, on: true, weight: '', side: side || defaultRallySide(name) });
-export const defaultGarrisonJob = () => ({
+const defaultGarrisonJob = () => ({
+  ...defaultSettings(),
   mine: defaultGarrisonSide('My garrison'),
   threats: [newThreat('t1', 'Rally A')],
   active: 't1', nextThreatId: 2, simThreat: 't1',
   chain: { waves: [] },
   search: { ...defaultSearch(), objective: 'list', single: 't1' },
   casualty: defaultCasualty(), calib: defaultCalib(),
-  tab: 'enemy',
 });
-export const defaultState = () => ({
-  version: STATE_VERSION,
-  mode: 'rally',
-  customHeroes: {},
-  fatigue: false,
-  maxGen: 0, // 0 = all generations
-  tierMode: 'blend', // mixed tiers: 'blend' | 'strong' | 'weak'
-  rally: defaultRallyJob(),
-  garrison: defaultGarrisonJob(),
-});
+export const defaultJob = name => (name === 'garrison' ? defaultGarrisonJob() : defaultRallyJob());
 
 // ---------- normalizing (fills gaps, keeps everything else, unknown fields included) ----------
 // Works on already-cloned data. `role` comes from the slot the side sits in. Fields that mark a
@@ -124,7 +125,7 @@ function normalizeWave(w, i) {
   w.reinforceTroops ??= { inf: '', cav: '', arc: '' };
   return w;
 }
-function normalizeJob(job, d) {
+function fillJob(job, d) {
   job = isObj(job) ? job : {};
   for (const [k, v] of Object.entries(d)) job[k] ??= v;
   job.search = { ...d.search, ...(isObj(job.search) ? job.search : {}) };
@@ -139,80 +140,85 @@ function normalizeJob(job, d) {
   return job;
 }
 
-const usableHero = c => isObj(c) && TYPES.includes(c.cls) && Array.isArray(c.skills) && c.skills.length > 0 && c.skills.every(sk =>
+// Can the engine and the page use this custom hero? Others (very old or damaged) stay saved but
+// aren't shown.
+export const usableHero = c => isObj(c) && TYPES.includes(c.cls) && Array.isArray(c.skills) && c.skills.length > 0 && c.skills.every(sk =>
   isObj(sk) && Array.isArray(sk.ops) && [null, undefined].concat(sk.chance).flat().every(v => v == null || typeof v === 'number')
   && sk.ops.every(op => Array.isArray(op) && /^\d+(@(inf|cav|arc))?$/.test(String(op[0])) && Array.isArray(op[1]) && op[1].every(v => typeof v === 'number')));
 
-function normalizeV2(s) {
-  const d = defaultState();
-  for (const k of ['customHeroes', 'fatigue', 'maxGen', 'tierMode']) s[k] ??= d[k];
-  if (!isObj(s.customHeroes)) s.customHeroes = {};
-  // Custom heroes the engine can't use (very old or damaged) are set aside, not deleted.
-  for (const [h, c] of Object.entries(s.customHeroes)) if (!usableHero(c)) {
-    s.unusedCustomHeroes = { ...(s.unusedCustomHeroes || {}), [h]: c };
-    delete s.customHeroes[h];
+// One job, in its full current shape. Each side's role comes from its slot. Throws if it isn't job
+// data. Running it again on its own output changes nothing.
+export function normalizeJob(name, raw) {
+  if (!isObj(raw) || !isObj(raw.mine) || (name === 'rally' ? !isObj(raw.enemy) : !Array.isArray(raw.threats))) {
+    throw new Error(`the ${name} setup is incomplete`);
   }
-  s.version = STATE_VERSION;
-  if (!MODES.includes(s.mode)) s.mode = 'rally';
-
-  const R = s.rally = normalizeJob(s.rally, d.rally);
-  R.mine = normalizeSide(R.mine, d.rally.mine, 'rally');
-  R.enemy = normalizeSide(R.enemy, d.rally.enemy, 'garrison');
-  R.chainOpt = { ...d.rally.chainOpt, ...(R.chainOpt || {}) };
-
-  const G = s.garrison = normalizeJob(s.garrison, d.garrison);
-  G.mine = normalizeSide(G.mine, d.garrison.mine, 'garrison');
-  // Custom heroes are shared, so a new garrison job needs them in its pool. The rally pool is
-  // left as saved.
-  for (const h of Object.keys(s.customHeroes)) if (!Object.hasOwn(G.search.pool, h)) G.search.pool[h] = { count: 1, level: 5 };
-  G.threats = (Array.isArray(G.threats) ? G.threats : []).filter(isObj);
-  if (!G.threats.length) G.threats = d.garrison.threats;
+  const d = defaultJob(name);
+  const J = fillJob(clone(raw), d);
+  if (name === 'rally') {
+    J.mine = normalizeSide(J.mine, d.mine, 'rally');
+    J.enemy = normalizeSide(J.enemy, d.enemy, 'garrison');
+    J.chainOpt = { ...d.chainOpt, ...(isObj(J.chainOpt) ? J.chainOpt : {}) };
+    return J;
+  }
+  J.mine = normalizeSide(J.mine, d.mine, 'garrison');
+  J.threats = J.threats.filter(isObj);
+  if (!J.threats.length) J.threats = d.threats;
   // Ids are unique and never reused, so a late result can't land on a different rally.
   const used = new Set();
-  let next = Math.max(+G.nextThreatId || 1, ...G.threats.map(t => (+String(t.id ?? '').match(/^t(\d+)$/)?.[1] || 0) + 1));
-  G.threats.forEach((t, i) => {
+  let next = Math.max(+J.nextThreatId || 1, ...J.threats.map(t => (+String(t.id ?? '').match(/^t(\d+)$/)?.[1] || 0) + 1));
+  J.threats.forEach((t, i) => {
     if (!/^t\d+$/.test(String(t.id ?? '')) || used.has(t.id)) t.id = `t${next++}`;
     used.add(t.id);
     t.name ??= `Rally ${i + 1}`; t.on ??= true; t.weight ??= '';
     t.side = normalizeSide(t.side, blankRally(t.name), 'rally');
   });
-  G.nextThreatId = next;
-  for (const [o, k] of [[G, 'active'], [G, 'simThreat'], [G.search, 'single']]) if (!used.has(o[k])) o[k] = G.threats[0].id;
-  if (!['single', 'list', 'waves'].includes(G.search.objective)) G.search.objective = 'list';
-  return s;
+  J.nextThreatId = next;
+  for (const [o, k] of [[J, 'active'], [J, 'simThreat'], [J.search, 'single']]) if (!used.has(o[k])) o[k] = J.threats[0].id;
+  if (!['single', 'list', 'waves'].includes(J.search.objective)) J.search.objective = 'list';
+  return J;
 }
 
-// ---------- migration ----------
-export const isV1 = s => isObj(s) && !isObj(s.rally) && !isObj(s.garrison) && isObj(s.target) && isObj(s.attacker);
+// ---------- the old app's save ----------
+export const isV1 = s => isObj(s) && s.format === undefined && isObj(s.target) && isObj(s.attacker);
 const V1_RALLY_KEYS = { target: 'enemy', attacker: 'mine', chain: 'chain', chainOpt: 'chainOpt', search: 'search', casualty: 'casualty', calib: 'calib' };
 
-// Any saved or exported state → the current shape. Throws if it isn't one of ours.
-// Running it again on its own output changes nothing.
-export function migrate(raw) {
-  if (isV1(raw)) {
-    const s = clone(raw);
-    const out = { version: STATE_VERSION, mode: 'rally', rally: {} };
-    for (const [k, v] of Object.entries(s)) {
-      if (V1_RALLY_KEYS[k]) out.rally[V1_RALLY_KEYS[k]] = v;
-      else if (!(k in out)) out[k] = v; // shared settings, plus any unknown top-level field
-    }
-    return normalizeV2(out);
+// → { rally, garrison, customHeroes, extra }. The same save always gives the same result, so pages
+// that upgrade it at the same time agree. extra = fields this version doesn't know.
+export function fromV1(raw) {
+  const s = clone(raw);
+  const rally = {}, settings = {}, extra = {};
+  for (const [k, v] of Object.entries(s)) {
+    if (V1_RALLY_KEYS[k]) rally[V1_RALLY_KEYS[k]] = v;
+    else if (SETTINGS.includes(k)) settings[k] = v;
+    else if (k !== 'customHeroes') extra[k] = v;
   }
-  if (isObj(raw) && isObj(raw.rally) && isObj(raw.garrison)) {
-    if (+raw.version > STATE_VERSION) throw new Error(`This file is from a newer version of the app (v${raw.version}).`);
-    return normalizeV2(clone(raw));
-  }
-  throw new Error('This is not a Kingshot calculator save.');
+  return {
+    rally: normalizeJob('rally', { ...settings, ...rally }),
+    garrison: normalizeJob('garrison', { ...defaultJob('garrison'), ...clone(settings) }),
+    customHeroes: isObj(s.customHeroes) ? s.customHeroes : {},
+    extra,
+  };
 }
 
-// Import a file into the current state. A v1 file only knows the rally job, so the current
-// garrison job is kept, along with any custom heroes it may use (the file wins on conflicts).
-export function importState(current, raw) {
-  const next = migrate(raw);
-  if (!isV1(raw)) return next;
-  return normalizeV2({
-    ...next,
-    garrison: clone(current.garrison),
-    customHeroes: { ...clone(current.customHeroes), ...next.customHeroes },
-  });
+// ---------- files ----------
+// Check a whole file before anything is replaced. → { kind: 'old' | 'current', parts } where
+// parts has rally, garrison and/or shared ({ customHeroes, extra }). Throws if any part is bad.
+export function parseFile(raw) {
+  if (isV1(raw)) {
+    const { rally, customHeroes, extra } = fromV1(raw);
+    const shared = Object.keys(customHeroes).length || Object.keys(extra).length ? { customHeroes, extra } : null;
+    return { kind: 'old', parts: { rally, ...(shared ? { shared } : {}) } };
+  }
+  if (!isObj(raw) || raw.format !== 'kingshot-calc') throw new Error('This isn\'t a Kingshot calculator export.');
+  if (+raw.version > VERSION) throw new Error('This file is from a newer version of the app.');
+  if (+raw.version !== VERSION) throw new Error('This file\'s version isn\'t supported.');
+  const parts = {};
+  for (const n of JOBS) if (raw[n] !== undefined) parts[n] = normalizeJob(n, raw[n]);
+  if (raw.shared !== undefined) {
+    const { customHeroes = {}, extra = {} } = isObj(raw.shared) ? raw.shared : { customHeroes: null };
+    if (!isObj(customHeroes) || !isObj(extra)) throw new Error('The shared data is damaged.');
+    if (Object.keys(customHeroes).length || Object.keys(extra).length) parts.shared = clone({ customHeroes, extra });
+  }
+  if (!Object.keys(parts).length) throw new Error('This file has nothing to import.');
+  return { kind: 'current', parts };
 }

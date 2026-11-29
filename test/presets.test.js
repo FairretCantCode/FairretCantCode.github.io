@@ -6,7 +6,7 @@ import { presetAllowed, presetFitsRole, presetOptions, presetWarning, presetGen,
 import { searchSide, searchRallies } from '../js/solver.js';
 import { rallyScenario, threatScenario } from '../js/scenarios.js';
 import { optimizeChain } from '../js/chainopt.js';
-import { migrate, defaultState } from '../js/migrate.js';
+import { fromV1, normalizeJob, defaultJob } from '../js/migrate.js';
 
 // Every preset has a role, so a new preset can't be offered to both by accident.
 for (const id of Object.keys(LEADER_PRESETS)) if (id !== 'none') assert.ok(PRESET_ROLE[id], `${id} needs a role in presets.js`);
@@ -71,14 +71,14 @@ assert.ok((await chain([tmpl('First', 'offense')])).length);
 
 // ---------- saved files keep their choice ----------
 {
-  const d = defaultState();
+  const d = { rally: defaultJob('rally'), garrison: defaultJob('garrison') };
   const v1 = { target: { ...d.rally.enemy, leaderPreset: 'offense' }, attacker: { ...d.rally.mine, leaderPreset: 'defense' },
     search: { presets: { current: true, offense: false, defense: true } },
     chain: { waves: [{ name: 'W', side: { ...d.rally.mine, leaderPreset: 'defense' }, troops: { inf: 1, cav: 1, arc: 1 } }] } };
-  const m = migrate(JSON.parse(JSON.stringify(v1)));
+  const m = fromV1(JSON.parse(JSON.stringify(v1)));
   assert.deepStrictEqual([m.rally.mine.leaderPreset, m.rally.enemy.leaderPreset, m.rally.chain.waves[0].side.leaderPreset], ['defense', 'offense', 'defense']);
   assert.strictEqual(m.rally.search.presets.defense, true);
-  assert.deepStrictEqual(migrate(m), m);
+  assert.deepStrictEqual(normalizeJob('rally', m.rally), m.rally);
   for (const s of [m.rally.mine, m.rally.enemy, m.rally.chain.waves[0].side]) assert.ok(presetWarning(s, s.role));
 }
 
@@ -86,7 +86,7 @@ assert.ok((await chain([tmpl('First', 'offense')])).length);
 {
   // Old leaders keep their missing widget level, so upgradeSide can convert them exactly once.
   // New sides start at 0 and are left alone.
-  const d = defaultState();
+  const d = { rally: defaultJob('rally'), garrison: defaultJob('garrison') };
   for (const s of [d.rally.mine, d.rally.enemy, d.garrison.mine, d.garrison.threats[0].side]) {
     assert.ok(Object.values(s.leaders).every(l => l.widget === 0));
     assert.deepStrictEqual([s.tgSkills, s.widgetInReport], [true, false]);
@@ -94,7 +94,7 @@ assert.ok((await chain([tmpl('First', 'offense')])).length);
   const old = JSON.parse(JSON.stringify({ target: d.rally.enemy, attacker: d.rally.mine, chain: { waves: [{ side: { leaderTroops: {} } }] } }));
   for (const s of [old.target, old.attacker]) for (const l of Object.values(s.leaders)) delete l.widget;
   const { upgradeSide } = await import('../js/side-upgrade.js');
-  const m = migrate(old);
+  const m = fromV1(old);
   if (/role = role/.test(upgradeSide.toString()) && !/widget/.test(upgradeSide.toString())) {
     assert.ok(Object.values(m.rally.mine.leaders).every(l => !('widget' in l)), 'the base version leaves old leaders as they are');
   }

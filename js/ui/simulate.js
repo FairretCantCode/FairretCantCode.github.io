@@ -63,7 +63,7 @@ export function renderSim() {
     return;
   }
   const r = simulate(A, D, { ...simOpts(), log: true });
-  session[state.mode].lastSim = r;
+  session.lastSim = r;
   const mc = monteCarlo(A, D, MC_RUNS, { ...simOpts(), seed: DEFAULT_SEED });
   const view = fightView(r, garrison ? 'garrison' : 'rally');
   const me = F.me, foe = 1 - me;
@@ -191,7 +191,7 @@ function casualtyCard() {
 
 export function refreshCasualties() {
   const out = $('#cas-out');
-  const lastSim = session[state.mode].lastSim;
+  const lastSim = session.lastSim;
   if (!out || !lastSim) return;
   const f = fightCasualties(lastSim, job().casualty);
   const names = fightNames(), mine = state.mode === 'garrison' ? 'def' : 'att', foe = mine === 'att' ? 'def' : 'att';

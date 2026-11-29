@@ -6,7 +6,7 @@
 //    mountOcrPanel(mount, { mode, sideId }). sideId is 'mine', 'enemy' or a threat id ('t3'), and
 //    it never changes.
 //  - An upload is tied to the panel it started in and to the epoch at that moment. Results stay in
-//    that panel, and the user chooses the destination from that job's sides (threats included).
+//    that panel, and the user chooses the destination from this page's sides (threats included).
 //  - Changes only go through applySidePatch() in state.js.
 import { TYPES } from '../db.js';
 import { recognize, parseReport } from '../ocr.js';
@@ -18,7 +18,7 @@ const files = {};
 export async function handleFiles(key, list) {
   const el = panels.get(key);
   if (!el) return;
-  const startedIn = epoch;             // captured now: a later import or reset cancels it
+  const startedIn = epoch;             // captured now: replacing the job later cancels it
   const run = (runs[key] = {});        // a newer upload in the same panel replaces this one
   const stale = () => startedIn !== epoch || runs[key] !== run;
   const box = $(`[data-ocr="${key}"]`, el);
@@ -47,7 +47,7 @@ export async function handleFiles(key, list) {
 function showResult(key) {
   const box = $(`[data-ocr="${key}"]`, panels.get(key));
   const parsed = lastParsed[key], text = parsed.text;
-  const { mode, sideId } = fromId(key);
+  const { sideId } = fromId(key);
   const col = (side, i) => {
     const cells = TYPES.flatMap(t => ['atk', 'let', 'def', 'hp'].map(k => side.stats[t][k])).filter(v => v != null).length;
     const tr = TYPES.filter(t => side.troops[t] != null).length;
@@ -55,7 +55,7 @@ function showResult(key) {
       <b>${parsed.sides.length > 1 ? (i ? 'Right column' : 'Left column') : 'Detected'}</b> <span class="muted small">${cells}/12 stats · ${tr}/3 troop counts</span>
       <table class="small">${TYPES.map(t => `<tr><td>${tname(t)}</td>${['atk', 'let', 'def', 'hp'].map(k => `<td class="num">${side.stats[t][k] ?? '—'}${side.stats[t][k] != null ? '%' : ''}</td>`).join('')}<td class="num">${fmt(side.troops[t])}</td></tr>`).join('')}</table>
       <div class="row" style="margin-top:6px">
-        ${listSides(mode).sort((a, b) => (b.sideId === sideId) - (a.sideId === sideId)).map(d => `<button class="${d.sideId === sideId ? 'primary' : 'ghost'}" data-act="applyocr" data-key="${key}" data-side="${i}" data-to="${d.mode}:${d.sideId}">Apply to ${esc(d.label)}</button>`).join('')}
+        ${listSides().sort((a, b) => (b.sideId === sideId) - (a.sideId === sideId)).map(d => `<button class="${d.sideId === sideId ? 'primary' : 'ghost'}" data-act="applyocr" data-key="${key}" data-side="${i}" data-to="${d.mode}:${d.sideId}">Apply to ${esc(d.label)}</button>`).join('')}
       </div></div>`;
   };
   box.innerHTML = `
@@ -76,13 +76,13 @@ function applyOcr(fromKey, sideIdx, toKey) {
 }
 
 // ---------- panels ----------
-const panels = new Map(); // panel id → its element, kept while other tabs, rallies or jobs are shown
+const panels = new Map(); // panel id → its element, kept while other tabs or rallies are shown
 const runs = {};
 const toId = ({ mode, sideId }) => `${mode}:${sideId}`;
 const fromId = id => { const [mode, sideId] = id.split(':'); return { mode, sideId }; };
 
 // Put the panel for { mode, sideId } inside `mount`. The same element is reused each time, so
-// uploads in progress and results survive re-renders and tab, rally and job switches.
+// uploads in progress and results survive re-renders and tab and rally switches.
 export function mountOcrPanel(mount, ref) {
   const id = toId(ref);
   let el = panels.get(id);
@@ -101,7 +101,7 @@ export function mountOcrPanel(mount, ref) {
   if (lastParsed[id]) showResult(id);
 }
 
-// After an import or reset, old screenshots belong to data that's gone.
+// After an import, a reset, or loading a newer version, old screenshots belong to data that's gone.
 export function resetOcrPanels() {
   panels.clear();
   for (const o of [files, lastParsed, runs]) for (const k of Object.keys(o)) delete o[k];

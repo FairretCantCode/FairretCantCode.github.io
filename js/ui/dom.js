@@ -4,7 +4,7 @@ import { TYPES, TYPE_NAMES, OPS, FAMILIES, LEADER_PRESETS } from '../db.js';
 import { HERO_DB, describeSkill } from '../heroes-data.js';
 import { countedJoiners } from '../engine.js';
 import { parseNum, formatQty } from '../numfmt.js';
-import { state, getPath, heroes } from '../state.js';
+import { job, getPath, heroes } from '../state.js';
 
 export const $ = (s, r = document) => r.querySelector(s);
 export const fmt = (n, d = 0) => (n == null || isNaN(n)) ? '—' : (n === Infinity ? '∞' : Number(n).toLocaleString(undefined, { maximumFractionDigits: d, minimumFractionDigits: d }));
@@ -35,7 +35,7 @@ export const firstEff = (h, lvl = 5) => describeSkill(h?.skills?.[0], lvl, OPS);
 // Server generation filter: heroes from later generations are hidden from dropdowns and the
 // search pool. Epic, rare and custom heroes are never hidden. Existing picks stay (flagged).
 export const MAX_GEN = Math.max(...Object.values(HERO_DB).map(h => h.gen || 0));
-export const genOk = h => !+state.maxGen || h?.rarity !== 'legendary' || (h.gen || 0) <= +state.maxGen;
+export const genOk = h => !+job().maxGen || h?.rarity !== 'legendary' || (h.gen || 0) <= +job().maxGen;
 export const genTag = h => h.rarity === 'legendary' ? `Gen ${h.gen}` : h.rarity;
 // Keep the current pick visible even if the filter would hide it, so nothing changes silently.
 export const withCurrent = (list, cur, H) => !cur || list.some(([v]) => v === cur) ? list

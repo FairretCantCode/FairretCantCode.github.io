@@ -1,11 +1,11 @@
 # Kingshot Rally & Garrison Calculator
 
 A static web app that runs Kingshot Expedition fights on the
-[kingshotsim.com damage formula](https://kingshotsim.com/damage-formula). It has two separate
-jobs, with a switch at the top of the page:
+[kingshotsim.com damage formula](https://kingshotsim.com/damage-formula). Each job has its own
+page, and `index.html` links to both:
 
-- **Rally:** find a rally that breaks a garrison.
-- **Garrison:** find a garrison that holds against one rally, several possible rallies, or
+- **`rally.html`:** find a rally that breaks a garrison.
+- **`garrison.html`:** find a garrison that holds against one rally, several possible rallies, or
   rallies that arrive one after another.
 
 ```
@@ -13,33 +13,63 @@ python3 scripts/serve.py 8765    # then open http://localhost:8765 (no-cache dev
 for t in test/*.test.js; do node "$t" || break; done
 ```
 
-`test/ui.test.js` runs the whole app in Node on a small DOM stub. It can't check layout, so
-changes to the page still need a look in a browser.
+`test/ui.test.js`, `garrison.test.js` and `windows.test.js` run the real pages in Node on a small
+DOM stub. `windows.test.js` runs both pages at once on one fake storage. They need a recent Node
+version with `module.registerHooks` (tested on 24). They can't check layout or how browsers open
+windows, so page changes still need a look in a browser.
 
-## Jobs and tabs
-Each job has its own setups, search settings, joiner pool, waves, casualty settings and results.
-Switching jobs never changes the other one. The job and the open tab of each job are remembered.
-Server gen, Mixed tiers, Fatigue and custom heroes are shared by both jobs.
+## Using the two windows side by side
+Open **Rally** and **Garrison** from the start page. Your browser decides whether each opens in a
+tab or a window. To see them next to each other, drag one tab out into its own window. Each page
+also has a link to the other one, which never replaces the page you're on. Using a link again
+normally goes back to the page it opened before. Cmd, Ctrl or Shift-clicking works as usual, and
+can open another copy.
 
-| | Rally | Garrison |
+- **Each page has its own** setups, search settings, joiner pool, waves, casualty settings,
+  results, and its own Server gen, Mixed tiers and Fatigue. It never changes the other job, except
+  when you import a file and tick that job.
+- **Only custom heroes are shared.** If you add or delete one, the other page uses the change
+  straight away. It refreshes its hero lists only when that won't disturb your typing. Search
+  results stay, and are marked as out of date.
+- **If the same page is open twice** and both change it, the window that's behind stops saving and
+  asks you: load the newer version, or keep this window's version (after confirming). It never
+  replaces either one without asking.
+- **If saving fails** (storage is full or blocked), a bar at the top says so and lets you try
+  again. Your changes stay in that window, so you can still export them.
+
+## Tabs
+
+| | `rally.html` | `garrison.html` |
 |---|---|---|
 | 1 | Target garrison | Incoming rallies (as many as you like) |
 | 2 | My rally | My garrison |
 | 3 | Simulate | Simulate, against each incoming rally |
-| 4 | Find rallies | Find garrisons |
+| 4 | **Find a winning rally** | **Find a winning garrison** |
 | 5 | Rally chain (double and successive rallies) | Hold successive rallies |
 
-The **Database** tab is the same in both jobs: formula, troop stats, op codes, heroes, gear
-and charms.
+The **Database** tab is the same on both pages: formula, troop stats, op codes, heroes, gear and
+charms.
 
 - **Setup tabs:** upload, drop or paste a battle report or scout screenshot. Tesseract.js reads it
   in the browser, and you choose which side the values go to. A report can't tell which side is
   attacking, so a side's role never changes. Then set the leader trio and the joiners. The 4
   counted joiners (highest first-skill level, ties broken by join order) are highlighted.
-- **Copy from another setup** copies only the account stats (default tiers, bonuses, hero stats,
-  gear, passives) or the whole setup. It shows the new values and asks before replacing anything.
-- **Simulate** runs one average-luck fight plus 400 random ones, and shows win, draw and hold
+- **Copy from another setup** copies into the setup you're editing, from this page or from what the
+  other page last saved. It copies the account stats (default tiers, bonuses, hero stats, gear,
+  passives) or the whole setup. It shows the new values and asks first. If the other page changes
+  them in the meantime, it shows the new values and you copy again. The source never changes.
+- **Simulate** runs one expected-value fight (chances count as averages) plus 400 random ones, and shows win, draw and hold
   chances, casualties, SkillMod families and a round-by-round log.
+- **Find a winning garrison** changes only your garrison: leader trio, joiners and troop split,
+  within its capacity, player limits and tiers. It never changes the incoming rallies.
+  - **Labels** are expected value. "Holds all" means a clean hold against every attacker searched.
+    Otherwise it says "holds X of Y", and names the attackers that beat it and any draws.
+  - **Chances:** hold and draw chances come from random fights and are shown separately, so they
+    can disagree with a close label.
+  - **If nothing holds**, it says so. The results are only the closest options, not wins.
+  - **Use** loads a result into My garrison, then replays the fights. If they differ from the
+    search (for example, because the players send other troop tiers), it says so.
+  - **Check waves** tests a result against your successive rallies without loading it.
 - **Garrison leader:** only the active leader's stats and heroes count. If a higher-power player
   joins a garrison, they replace the leader. The app doesn't check for this, so enter the active
   leader.
@@ -74,9 +104,9 @@ change only the averages (2 and 4).
 **Rally chain optimizer:** breaks the garrison with a clean win (fewest own losses first), then
 leaves the least garrison. A draw ranks between the two.
 
-**Random fights decide the top rows.** Average-luck fights choose a shortlist: the top 6, the best
+**Random fights decide the top rows.** Expected-value fights choose a shortlist: the top 6, the best
 split of other joiner sets up to 12 rows, and the best result of each army type. Joiner sets that
-tie in average luck but roll different chance skills are added (up to 2 for each). The shortlist is
+tie in expected value but roll different chance skills are added (up to 2 for each). The shortlist is
 then ordered by 200 random fights per opponent (rows marked MC):
 - **Rally:** win chance in 5-point steps, then fewest average losses. If the chance is about 0:
   most garrison destroyed, then fewest losses.
@@ -85,11 +115,14 @@ then ordered by 200 random fights per opponent (rows marked MC):
 - **Successive rallies:** average waves held (in 0.05 steps), average troops left, then fewest
   attackers left.
 
-The rows below the shortlist are ordered by average luck only. "Check" shows a row's chances
-without changing the order. The chain optimizer also shows chances but ranks by average luck. The
+The rows below the shortlist are ordered by expected value only. "Check" shows a row's chances
+without changing the order. The chain optimizer also shows chances but ranks by expected value. The
 random fights use a fixed seed, so the same search gives the same order. Each run starts with the
 same random numbers for every candidate. They only stay matched while the candidates roll the same
 number of times, so this makes results repeatable but doesn't remove all the noise.
+
+**Best of each army type** (infantry-, cavalry- or archer-heavy, balanced) uses the same order. If
+any checked result of that type succeeds in expected value, the card shows one that does.
 
 **Draws:** both sides can be wiped out in the same round. That isn't a win or a hold. It's shown
 separately, and the app doesn't guess who keeps the building. A fight stopped by the simulator's
@@ -107,7 +140,7 @@ round limit isn't a win or a hold either. So the hold chance is **not** 100% min
 One search is used for both jobs. It changes one side and scores it in a scenario
 (`js/scenarios.js`). The opponents are prepared first and never changed.
 
-1. **Screening.** With a fixed troop split, joiners change only six average-luck numbers: attack
+1. **Screening.** With a fixed troop split, joiners change only six expected-value numbers: attack
    and defense skill strength for each troop type. Apart from rounding, a set that's no better on
    all six can't do better, whether attacking or defending. The search keeps every undominated set
    for each leader trio, then more layers until there are at least 25. If there are more than 90,
@@ -125,12 +158,12 @@ rally falls to a second rally, while the best garrison for both holds.
 
 **Limits**
 - Splits are tested in steps (5-25%), so a better one can fall between two steps.
-- The shortlist comes from average-luck fights. An army that's only better with luck can be missed.
+- The shortlist comes from expected-value fights. An army that's only better with luck can be missed.
 - Chances have random error: about 3.5 percentage points (one standard error) near 50% with 200
   fights.
 - The chain optimizer's beam search (6 plans kept, 24 joiner sets per wave) isn't guaranteed to
   find the best plan.
-- **Smallest size** uses average luck with the same troop mix and tiers. Success isn't always
+- **Smallest size** uses expected value with the same troop mix and tiers. Success isn't always
   steady as size grows, so it samples about 60 sizes, then narrows down the first step from failing
   to working. It warns when a larger size it tested fails. It can miss changes between sampled
   sizes, so treat it as a tested size, not a proven minimum.
@@ -147,8 +180,11 @@ arrive before a wave, up to the garrison capacity.
   In a *double rally*, each player joins one wave. In *successive* rallies, players can rejoin.
 - **Hold successive rallies** counts clean holds in a row, and stops at the first wave that isn't
   one. Later waves are still shown, because reinforcements may keep fighting, but they don't count.
-  Each wave is a copy of an incoming rally, so it only changes when you update it. "Find garrisons
-  for these waves" searches for the garrison that holds longest.
+  Each wave is a copy of an incoming rally, so it only changes when you update it. "Find a garrison
+  for these waves" searches for one garrison to face the whole sequence. **A garrison can't be
+  rebuilt between waves:** leaders, joiners and troop types don't change, and lost troops aren't
+  replaced. Only add reinforcements that can really arrive. They fight with the garrison's average
+  tiers, which is an approximation.
 
 ## Leader trio presets
 The kingshotsim presets are fixed totals that include level-10 widget skills. Each one only fits
@@ -159,35 +195,72 @@ one role:
 | Offensive (Amadeus, Petra, Marlin) | Rally | Amadeus and Petra: only when leading a rally |
 | Defensive (Eric, Hilde, Jaeger) | Garrison | Eric: only when defending |
 
-So rallies can only use the Offensive preset, and garrisons only the Defensive one (`js/presets.js`,
+So searches for rallies can only use the Offensive preset, and garrisons only the Defensive one (`js/presets.js`,
 which also checks the server generation). Older saves keep their preset. If it doesn't fit the
 side's role, the app warns that the result is overstated, and never ranks it, even as "Your trio".
 To try the other trio, pick its heroes one by one. The preset totals in `js/db.js` haven't changed.
 
-## Saved data
-- Your data is saved in this browser under `kingshot-calc-v2`. The save from the previous version
-  (`kingshot-rally-calc-v1`) is only ever read, so it stays as it was even if the upgrade fails.
-- A v2 save that can't be read is kept under another name before anything replaces it. If that
-  isn't possible, the app stops saving and says so.
-- The upgrade (`js/migrate.js`) is also used for imports. A save or export from the previous
-  version becomes the Rally job, and fields this version doesn't know are kept. Importing one keeps
-  your current Garrison job. Importing a new export replaces both jobs. If a file can't be read,
-  nothing changes.
-- Each side's role comes from its slot (My rally, Target garrison, My garrison, incoming rallies
-  and waves). It never comes from a file, a copy or a screenshot.
+## Saved data (`js/storage.js`, `js/migrate.js`)
+Everything is saved in this browser. Both pages can be open at once, so each kind of data has its
+own key:
+
+| Key | What's in it | Written by |
+|---|---|---|
+| `kingshot-calc-rally` | The Rally job and its revision | Rally pages, or an import where you tick Rally |
+| `kingshot-calc-garrison` | The Garrison job and its revision | Garrison pages, or an import where you tick Garrison |
+| `kingshot-calc-shared` | Custom heroes, and any old fields this version doesn't use | Both pages, merged item by item |
+| `kingshot-calc-tab-rally`, `kingshot-calc-tab-garrison` | The open tab | That page |
+| `kingshot-rally-calc-v1` | The old app's save | **Never written.** It stays as a backup |
+
+- **Jobs:** every save gets a new revision. Before writing, a page checks that the saved revision
+  is the one it last loaded or saved. If it isn't, nothing is written and the page asks you.
+- **Custom heroes:** just before each write, the page re-reads them and merges each hero, keeping
+  the newest change. Deletions are kept as markers, so a window with older data can't bring a hero
+  back. The markers are never removed, but they're small.
+- **Locks:** saves use `navigator.locks` where the browser supports it. Without it, the check and
+  the write still happen in one step, but two windows can save at almost the same moment. Then one
+  save is lost, until the other window notices. A custom hero change is merged back in
+  automatically. For a job, the window whose save was lost shows the conflict notice. This needs
+  that window to still be open: if it's closed first, its last change can be lost. As a page
+  closes, its last save can't wait for a lock, but it still checks the revision.
+- **Upgrading:** the first time each page opens, it creates its own job from the old save. The
+  result is always the same, so it's safe to open both pages at once. The old save becomes the
+  Rally job, and its custom heroes become shared. A new Garrison job only takes its Server gen,
+  Mixed tiers and Fatigue settings. Once the new keys exist, later changes made in the old app
+  aren't picked up.
+- **Unreadable data** is copied to another key (ending in `-unreadable`) before anything replaces
+  it. If that fails, or if the data is from a newer version, the page doesn't save over it.
+- **Roles:** each side's role comes from its slot (My rally, Target garrison, My garrison, incoming
+  rallies and waves), never from a file, a copy or a screenshot.
+
+**Export** saves both jobs and the custom heroes in one file. It uses this page as it is now, even
+if it isn't saved yet, and reads the rest from storage. Another window's unsaved changes aren't
+included. Any saved data this version can't read is added as raw text. The app doesn't import that
+part.
+
+**Import** checks the whole file, shows what's in it, and lets you choose Rally, Garrison and
+custom heroes. The other page's job is never ticked for you. A job is replaced completely. Custom
+heroes are added or replaced by name, and the others are kept. Files from the old app only have the
+Rally job and custom heroes. If the saved data changes while you're choosing, nothing is imported.
+If a write fails, the earlier data is put back, and if that fails too, the app says so. If the
+other page is open, it asks which version to keep.
+
+**Reset** only resets the page you're on. The other job and the custom heroes don't change.
 
 ## Code
 | File | What it does |
 |---|---|
+| `index.html`, `rally.html`, `garrison.html` | Start page (plain links, no script) and the two pages. `<body data-job>` sets the job (`js/job.js`) when the page loads, and it never changes |
+| `js/app.js` | Startup for both pages: tabs, form fields, header buttons |
 | `js/engine.js`, `js/db.js`, `js/heroes-data.js`, `js/army.js` | Fights, game data, player limits |
-| `js/objectives.js` | Ranking rules and the size scan (no engine or page code) |
+| `js/objectives.js` | Ranking rules, labels and the size scan (no engine or page code) |
 | `js/scenarios.js`, `js/solver.js`, `js/roster.js` | What each search fights, the search itself, and roster matching at each player's skill level |
 | `js/chain.js`, `js/chainopt.js` | Successive rallies and the rally chain optimizer |
 | `js/roles.js`, `js/presets.js` | Roles, copying and merging sides, and which presets fit which role |
-| `js/migrate.js`, `js/side-upgrade.js`, `js/storage.js` | Saved-data format, upgrades, loading and saving |
-| `js/state.js` | Current data, side addresses, unsaved results, and `applySidePatch` |
-| `js/app.js` | Startup, job and tab switching, form fields, header buttons |
-| `js/ui/` | One module per tab, plus `dom.js` (shared helpers) and `ocr-panel.js` (screenshots) |
+| `js/migrate.js`, `js/side-upgrade.js` | Job format, filling gaps, the old save, and checking files |
+| `js/storage.js` | Keys, revisions, merging, locks, import and export. No page code |
+| `js/state.js` | This page's job only, saving, unsaved results, and `applySidePatch` |
+| `js/ui/` | One module per tab, plus `dom.js` (shared helpers), `data.js` (notices, conflicts, import, reset) and `ocr-panel.js` (screenshots) |
 
 ## Data
 | What | Source | File |
@@ -226,7 +299,7 @@ then split the way battle reports do (`js/casualties.js`, settings on the Simula
 - **Rally chain:** the target's infirmary fills up across waves.
 
 ## Server generation
-The **Server gen** selector in the header hides legendary heroes from later generations in every
+The **Server gen** selector (separate on each page) hides legendary heroes from later generations in every
 hero dropdown and in both joiner pools. Searches also never try them. Epic, rare and custom
 heroes are always shown. A kingshotsim preset isn't offered when one of its leaders is above the
 limit, and every search only uses joiners within it. If a hero you already picked is above the limit, it stays selected and is
