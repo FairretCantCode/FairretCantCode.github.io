@@ -4,7 +4,7 @@
 //   avail: { max: {inf, cav, arc}, march, heroes: [first heroes this player can bring] }
 // Missing values fall back to what the row currently sends, so an empty block means
 // "exactly these troops" (the old behaviour).
-import { TYPES, TROOP_TIERS } from './db.js';
+import { TYPES, canonTier } from './db.js';
 
 const n0 = v => (v === '' || v == null || isNaN(+v)) ? null : Math.max(0, +v);
 const sum = t => t.inf + t.cav + t.arc;
@@ -143,8 +143,7 @@ export function mixFromAlloc(alloc, side) {
   const mix = { inf: {}, cav: {}, arc: {} };
   alloc.forEach((got, i) => {
     for (const t of TYPES) if (got[t] > 0) {
-      const own = rows[i]?.tiers?.[t];
-      const tier = own && TROOP_TIERS[own] ? own : side.tiers[t];
+      const tier = canonTier(rows[i]?.tiers?.[t]) || canonTier(side.tiers[t]) || side.tiers[t];
       mix[t][tier] = (mix[t][tier] || 0) + got[t];
     }
   });

@@ -1,5 +1,5 @@
 import {
-  TYPES, TYPE_NAMES, TROOP_TIERS, TIER_NAMES, OPS, OP_CODES, FAMILIES,
+  TYPES, TYPE_NAMES, STAT_KEYS, STAT_NAMES, tierLabel, canonTier, OPS, OP_CODES, FAMILIES,
   LEADER_PRESETS, MAX_SKILL_LEVEL, COUNTERS,
 } from './db.js';
 import { HERO_DB, HERO_STATS, describeSkill, getHero, isNoop } from './heroes-data.js';
@@ -14,18 +14,26 @@ import { parseNum, formatQty } from './numfmt.js';
 import { prepareChain, runChain, chainMonteCarlo, remainingAfter } from './chain.js';
 import { optimizeChain } from './chainopt.js';
 import { armyLimits, feasibleSplit, allocate, rosterPool, matchHeroes, ratioToTroops, troopsToRatio, ownedHeroes, mixFromAlloc } from './army.js';
+import {
+  migrateSide, tierPicker, bindTierPickers, tgSkillToggle, widgetSelect, widgetLine, widgetReportToggle,
+  gearDefault, tierTable, tgSkillTable, widgetTable,
+} from './ui-troops.js';
 import { CASUALTY_PRESETS, DEFAULT_CASUALTY, splitCasualties, fightCasualties, calibrate } from './casualties.js';
 
 // ---------------- state ----------------
 const STORE = 'kingshot-rally-calc-v1';
 const stat = (atk, let_, def, hp) => ({ atk, let: let_, def, hp });
-const newSide = (name, troops, pct) => ({
+const newLeader = hero => ({ hero, lv: [5, 5, 5], widget: 0 });
+const newSide = (name, troops, pct, role) => ({
   name,
+  role, // 'rally' (attacking) or 'garrison' (defending)
   tiers: { inf: 'T10', cav: 'T10', arc: 'T10' },
   stats: { inf: stat(...pct), cav: stat(...pct), arc: stat(...pct) },
   territory: false,
   leaderPreset: 'none',
-  leaders: { inf: { hero: '', lv: [5, 5, 5] }, cav: { hero: '', lv: [5, 5, 5] }, arc: { hero: '', lv: [5, 5, 5] } },
+  leaders: { inf: newLeader(''), cav: newLeader(''), arc: newLeader('') },
+  tgSkills: true,
+  widgetInReport: false,
   leaderOps: {},
   statMode: 'report',
   heroOver: {},
@@ -36,8 +44,8 @@ const newSide = (name, troops, pct) => ({
   joiners: [],
 });
 const defaultState = () => ({
-  target: withLeaders(newSide('Target garrison', { inf: 30000, cav: 25000, arc: 25000 }, [250, 250, 250, 250]), 'Eric', 'Hilde', 'Jaeger'),
-  attacker: withLeaders(newSide('Your rally', { inf: 40000, cav: 40000, arc: 40000 }, [290, 250, 260, 250]), 'Amadeus', 'Petra', 'Marlin'),
+  target: withLeaders(newSide('Target garrison', { inf: 30000, cav: 25000, arc: 25000 }, [250, 250, 250, 250], 'garrison'), 'Eric', 'Hilde', 'Jaeger'),
+  attacker: withLeaders(newSide('Your rally', { inf: 40000, cav: 40000, arc: 40000 }, [290, 250, 260, 250], 'rally'), 'Amadeus', 'Petra', 'Marlin'),
   customHeroes: {},
   chain: { waves: [] },
   chainOpt: { waves: 2, shared: true, step: 20 },
@@ -58,7 +66,7 @@ const defaultState = () => ({
 });
 
 function withLeaders(side, inf, cav, arc) {
-  side.leaders = { inf: { hero: inf, lv: [5, 5, 5] }, cav: { hero: cav, lv: [5, 5, 5] }, arc: { hero: arc, lv: [5, 5, 5] } };
+  side.leaders = { inf: newLeader(inf), cav: newLeader(cav), arc: newLeader(arc) };
   return side;
 }
 function defaultPool() {
@@ -74,10 +82,11 @@ function migrate(s) {
     s[k].leaders ??= d[k].leaders;
     s[k].statMode ??= 'report'; s[k].heroOver ??= {}; s[k].heroGear ??= { inf: {}, cav: {}, arc: {} };
     s[k].passives ??= { helga: 0, amadeus: 0 }; s[k].cap ??= '';
-    for (const t of TYPES) s[k].leaders[t] ??= { hero: '', lv: [5, 5, 5] };
+    migrateSide(s[k], k === 'target' ? 'garrison' : 'rally');
   }
   for (const [h, p] of Object.entries(d.search.pool)) s.search.pool[h] ??= p;
   s.chain ??= { waves: [] }; s.chain.waves ??= [];
+  for (const w of s.chain.waves) if (w.side) migrateSide(w.side, 'rally');
   s.chainOpt = { waves: 2, shared: true, step: 20, ...(s.chainOpt || {}) };
   s.casualty = { ...DEFAULT_CASUALTY, ...(s.casualty || {}) }; s.calib ??= { dead: '', severe: '', light: '' };
   for (const [h, c] of Object.entries(s.customHeroes || {})) if (!c.skills) delete s.customHeroes[h]; // old format
@@ -161,17 +170,19 @@ function renderSide(key) {
       <h2>Leader heroes</h2>
       <p class="muted small">One hero per troop type. Here they add their <b>Expedition skills</b> to SkillMod. Their stats and gear are either already in your report totals or added under \"Leader hero stats &amp; gear\" (see Troop stats). Legendary leaders use all 3 skills, epic leaders only the first.</p>
       <table class="small">
-        <tr><th>Slot</th><th>Hero</th><th class="num">Skill levels 1 · 2 · 3</th></tr>
+        <tr><th>Slot</th><th>Hero</th><th class="num">Skill levels 1 · 2 · 3</th><th class="num">Widget level</th></tr>
         ${TYPES.map(t => { const L = s.leaders[t]; const h = H[L.hero]; const n = h ? (h.rarity === 'epic' ? 1 : h.skills.length) : 0; return `<tr>
           <td>${tname(t)}</td>
           <td><select data-bind="${key}.leaders.${t}.hero" data-rerender="${key}" ${s.leaderPreset !== 'none' ? 'disabled' : ''}>${opts(withCurrent(leaderOpts(t), L.hero, H), L.hero)}</select></td>
-          <td class="num">${[0, 1, 2].map(k => k < n ? `<select data-bind="${key}.leaders.${t}.lv.${k}" data-num title="${esc(describeSkill(h.skills[k], L.lv[k] || 5, OPS))}" ${s.leaderPreset !== 'none' ? 'disabled' : ''}>${opts([0, 1, 2, 3, 4, 5].map(l => [l, l]), L.lv[k])}</select>` : '').join(' ')}</td></tr>
-          ${h ? `<tr><td></td><td colspan="2" class="muted">${h.skills.slice(0, n).map((sk, k) => `${esc(sk.name)}: ${esc(describeSkill(sk, L.lv[k], OPS))}${sk.q === 'approx' ? ' <span class="badge warn" title="' + esc(sk.note) + '">approx</span>' : ''}`).join('<br>')}</td></tr>` : ''}`; }).join('')}
+          <td class="num">${[0, 1, 2].map(k => k < n ? `<select data-bind="${key}.leaders.${t}.lv.${k}" data-num title="${esc(describeSkill(h.skills[k], L.lv[k] || 5, OPS))}" ${s.leaderPreset !== 'none' ? 'disabled' : ''}>${opts([0, 1, 2, 3, 4, 5].map(l => [l, l]), L.lv[k])}</select>` : '').join(' ')}</td>
+          <td class="num">${widgetSelect(key, t, s, h)}</td></tr>
+          ${h ? `<tr><td></td><td colspan="3" class="muted">${h.skills.slice(0, n).map((sk, k) => `${esc(sk.name)}: ${esc(describeSkill(sk, L.lv[k], OPS))}${sk.q === 'approx' ? ' <span class="badge warn" title="' + esc(sk.note) + '">approx</span>' : ''}`).concat(s.leaderPreset === 'none' ? widgetLine(t, s, h) : '').filter(Boolean).join('<br>')}</td></tr>` : ''}`; }).join('')}
       </table>
+      ${widgetReportToggle(key, s)}
       <label class="small" style="display:block;margin-top:8px">Or use a kingshotsim full-kit preset (includes widgets, replaces the heroes above)
         <select data-bind="${key}.leaderPreset" data-rerender="${key}">${opts(Object.entries(LEADER_PRESETS).map(([k, v]) => [k, k === 'none' ? 'No — use the heroes above' : v.label]), s.leaderPreset)}</select></label>
       <details ${Object.values(s.leaderOps || {}).some(v => +v) ? 'open' : ''}>
-        <summary>Extra / custom skill ops (widgets, other heroes) — adds to the trio</summary>
+        <summary>Advanced: extra / custom skill ops (added on top of the trio and widgets)</summary>
         <table class="small">${OP_CODES.map(op => `<tr><td>${opName(op)}<span class="muted"> · ${OPS[op].family}</span></td><td>${numIn(`${key}.leaderOps.${op}`, 'placeholder="0"')}%</td></tr>`).join('')}</table>
       </details>
       ${isTarget ? `<label class="chk" style="margin-top:8px"><input type="checkbox" data-bind="${key}.territory" ${s.territory ? 'checked' : ''}> Garrisoned in allied territory (+10% Atk/Def, B = A×1.1 + 10)</label>` : ''}
@@ -184,18 +195,16 @@ function renderSide(key) {
         <label class="chk"><input type="radio" name="${key}-mode" data-bind="${key}.statMode" value="build" data-rerender="${key}" ${s.statMode === 'build' ? 'checked' : ''}> account only, so add leader hero stats &amp; gear</label>
       </div>
       <div class="tablewrap"><table>
-        <tr><th>Type</th><th title="Used by any player who doesn't pick their own tier">Default tier</th><th class="num">Attack %</th><th class="num">Lethality %</th><th class="num">Defense %</th><th class="num">Health %</th><th class="num">Att / troop</th><th class="num">Def / troop</th></tr>
+        <tr><th>Type</th><th title="Used by any player who doesn't pick their own tier">Default tier</th>${STAT_KEYS.map(k => `<th class="num">${STAT_NAMES[k]} %</th>`).join('')}<th class="num">Att / troop</th><th class="num">Def / troop</th></tr>
         ${TYPES.map(t => `<tr>
           <td>${tname(t)}</td>
-          <td><select data-bind="${key}.tiers.${t}" data-rerender="${key}">${opts(TIER_NAMES.map(n => [n, n]), s.tiers[t])}</select></td>
-          <td class="num">${numIn(`${key}.stats.${t}.atk`)}</td>
-          <td class="num">${numIn(`${key}.stats.${t}.let`)}</td>
-          <td class="num">${numIn(`${key}.stats.${t}.def`)}</td>
-          <td class="num">${numIn(`${key}.stats.${t}.hp`)}</td>
+          <td>${tierPicker(`${key}.tiers.${t}`, s.tiers[t], { key, title: `${TYPE_NAMES[t]} default` })}</td>
+          ${STAT_KEYS.map(k => `<td class="num">${numIn(`${key}.stats.${t}.${k}`)}</td>`).join('')}
           <td class="num" data-pt="${key}.${t}.att"></td>
           <td class="num" data-pt="${key}.${t}.def"></td>
-        </tr>${s.statMode === 'build' ? `<tr class="small muted"><td></td><td>fighting with</td>${['atk', 'let', 'def', 'hp'].map(k => `<td class="num" data-eff="${key}.${t}.${k}"></td>`).join('')}<td colspan="2"></td></tr>` : ''}`).join('')}
+        </tr>${s.statMode === 'build' ? `<tr class="small muted"><td></td><td>fighting with</td>${STAT_KEYS.map(k => `<td class="num" data-eff="${key}.${t}.${k}"></td>`).join('')}<td colspan="2"></td></tr>` : ''}`).join('')}
       </table></div>
+      ${tgSkillToggle(key, s)}
     </div>
 
     ${s.statMode === 'build' ? heroStatsCard(key) : ''}
@@ -254,7 +263,7 @@ function troopRow(key, i) {
       <td><button class="icon danger" data-act="rmjoiner" data-key="${key}" data-i="${i}" title="Remove">✕</button></td></tr>`;
   // Tier each player sends per type ('' = the side's default tier from the Troop stats table).
   const tierPath = i < 0 ? `${key}.leaderTiers` : `${key}.joiners.${i}.tiers`;
-  const tierSel = t => { const cur = getPath(`${tierPath}.${t}`) || ''; return `<select class="tiersel t-${t}" data-bind="${tierPath}.${t}" title="${TYPE_NAMES[t]} tier this player sends">${opts([['', `${s.tiers[t]} (def)`], ...TIER_NAMES.map(n => [n, n])], cur)}</select>`; };
+  const tierSel = t => tierPicker(`${tierPath}.${t}`, getPath(`${tierPath}.${t}`) || '', { def: s.tiers[t], key, title: `${TYPE_NAMES[t]} this player sends` });
   const hint = `<tr class="hintrow"><td></td><td colspan="3" class="small muted mono" data-hint="${key}.${i}"></td>${TYPES.map(t => `<td class="num">${tierSel(t)}</td>`).join('')}<td></td><td colspan="2"></td></tr>`;
   let avail = '';
   if (s.showAvail) {
@@ -309,16 +318,16 @@ function swapEntry(key) {
 function heroStatsCard(key) {
   const s = state[key];
   const lead = leaderHeroes(s);
-  const ph = (h, k) => { const d = HERO_STATS[h]; if (!d) return '0'; return k === 'exp' ? d.exp : d.excl[k === 'exclLet' ? 'let' : 'hp']; };
+  const ph = (t, h, k) => { const d = HERO_STATS[h]; if (!d) return '0'; return k === 'exp' ? d.exp : gearDefault(s, t, h)[k === 'exclLet' ? 'let' : 'hp']; };
   return `<div class="card wide">
     <h2>Leader hero stats &amp; gear</h2>
-    <p class="small muted">Each leader adds to <b>its own troop class</b>: Expedition Attack &amp; Defense % (from its stars) + exclusive gear Lethality &amp; Health % + the 4 hero-gear pieces. Grey placeholders are max-star / max-level values from KingshotPro, so type your hero's real numbers (shown on its stat page) over them. Hero gear stays with the slot when you swap heroes.</p>
+    <p class="small muted">Each leader adds to <b>its own troop class</b>: Expedition Attack &amp; Defense % (from its stars) + exclusive gear Lethality &amp; Health % + the 4 hero-gear pieces. Grey placeholders are the max-star Expedition % (KingshotPro) and the gear % for the widget level picked above (max × level / 10; only level 10 is published). Type your hero's real numbers (shown on its stat page) over them. Typed numbers always win. Hero gear stays with the slot when you swap heroes.</p>
     <div class="tablewrap"><table class="small">
       <tr><th>Slot</th><th>Hero</th><th class="num">Exp. Atk/Def %</th><th class="num">Excl. gear Let %</th><th class="num">Excl. gear HP %</th>
-        <th class="num">Gear Atk %</th><th class="num">Gear Let %</th><th class="num">Gear Def %</th><th class="num">Gear HP %</th><th class="num">Adds Atk / Let / Def / HP</th></tr>
+        ${STAT_KEYS.map(k => `<th class="num">Gear ${STAT_NAMES[k]} %</th>`).join('')}<th class="num">Adds ${STAT_KEYS.map(k => STAT_NAMES[k]).join(' / ')}</th></tr>
       ${TYPES.map(t => { const h = lead[t]; return `<tr><td>${tname(t)}</td><td>${h ? esc(h) : '<span class="muted">none</span>'}</td>
-        ${['exp', 'exclLet', 'exclHp'].map(k => `<td class="num">${h ? numIn(`${key}.heroOver.${h}.${k}`, `placeholder="${ph(h, k)}"`) : ''}</td>`).join('')}
-        ${['atk', 'let', 'def', 'hp'].map(k => `<td class="num">${numIn(`${key}.heroGear.${t}.${k}`, 'placeholder="0"')}</td>`).join('')}
+        ${['exp', 'exclLet', 'exclHp'].map(k => `<td class="num">${h ? numIn(`${key}.heroOver.${h}.${k}`, `placeholder="${ph(t, h, k)}"`) : ''}</td>`).join('')}
+        ${STAT_KEYS.map(k => `<td class="num">${numIn(`${key}.heroGear.${t}.${k}`, 'placeholder="0"')}</td>`).join('')}
         <td class="num mono" data-hc="${key}.${t}"></td></tr>`; }).join('')}
     </table></div>
     <div class="row small" style="margin-top:8px">Account-wide passives (count even if the hero isn't deployed):
@@ -334,7 +343,7 @@ function refreshSide(key) {
   if (!el.innerHTML) return;
   const pt = perTroopStats(s);
   for (const t of TYPES) {
-    const mixTxt = Object.keys(pt[t].mix).length > 1 || !pt[t].mix[s.tiers[t]] ? Object.entries(pt[t].mix).sort((a, b) => b[1] - a[1]).map(([tier, f]) => `${tier} ${fmt(f * 100, 0)}%`).join(' · ') : '';
+    const mixTxt = Object.keys(pt[t].mix).length > 1 || !pt[t].mix[canonTier(s.tiers[t])] ? Object.entries(pt[t].mix).sort((a, b) => b[1] - a[1]).map(([tier, f]) => `${tierLabel(tier)} ${fmt(f * 100, 0)}%`).join(' · ') : '';
     $(`[data-pt="${key}.${t}.att"]`, el).innerHTML = fmt(pt[t].att, 1) + (mixTxt ? `<div class="small muted">${mixTxt}</div>` : '');
     $(`[data-pt="${key}.${t}.def"]`, el).textContent = fmt(pt[t].def, 1);
   }
@@ -351,9 +360,9 @@ function refreshSide(key) {
   });
   if (s.statMode === 'build') {
     const eff = effectiveStats(s);
-    for (const t of TYPES) for (const k of ['atk', 'let', 'def', 'hp']) { const c = $(`[data-eff="${key}.${t}.${k}"]`, el); if (c) c.textContent = fmt(eff[t][k], 2) + '%'; }
+    for (const t of TYPES) for (const k of STAT_KEYS) { const c = $(`[data-eff="${key}.${t}.${k}"]`, el); if (c) c.textContent = fmt(eff[t][k], 2) + '%'; }
     const lead = leaderHeroes(s);
-    for (const t of TYPES) { const c = $(`[data-hc="${key}.${t}"]`, el); if (c) { const h = heroContribution(s, t, lead[t]); c.textContent = `+${fmt(h.atk, 2)} / +${fmt(h.let, 2)} / +${fmt(h.def, 2)} / +${fmt(h.hp, 2)}`; } }
+    for (const t of TYPES) { const c = $(`[data-hc="${key}.${t}"]`, el); if (c) { const h = heroContribution(s, t, lead[t]); c.textContent = STAT_KEYS.map(k => `+${fmt(h[k], 2)}`).join(' / '); } }
   }
 
   const H = heroes();
@@ -456,7 +465,7 @@ function armyCard(r) {
   const af = armyFactors(r.start[0], r.start[1]);
   const mA = marchTroops(state.attacker), mD = marchTroops(state.target);
   const mixOf = side => perTroopStats(side);
-  const mixLine = (pt, t) => Object.entries(pt[t].mix).sort((a, b) => b[1] - a[1]).map(([tier, fr]) => `${tier} ${fmt(fr * 100, 0)}%`).join(' · ');
+  const mixLine = (pt, t) => Object.entries(pt[t].mix).sort((a, b) => b[1] - a[1]).map(([tier, fr]) => `${tierLabel(tier)} ${fmt(fr * 100, 0)}%`).join(' · ');
   const ptA = mixOf(state.attacker), ptD = mixOf(state.target);
   const row = (label, n, f, pt) => `<tr><td>${label}</td>${TYPES.map(t => `<td class="num">${fmt(n[t])}<div class="small muted">AF ${fmt(f[t])}</div>${n[t] ? `<div class="small muted">${mixLine(pt, t)}</div>` : ''}</td>`).join('')}<td class="num"><b>${fmt(sum(n))}</b></td></tr>`;
   return `<div class="card wide">
@@ -759,7 +768,7 @@ function renderDb() {
   <div class="grid">
     <div class="card wide">
       <h2>The formula</h2>
-      <pre class="raw" style="max-height:none;font-size:12px">damage = army_factor × att_per_troop_attacker / def_per_troop_target × type_bonus × SkillMod × fatigue / 100
+      <pre class="raw" style="max-height:none;font-size:12px">damage = army_factor × att_per_troop_attacker / def_per_troop_target × type_bonus × SkillMod × TG skills × fatigue / 100
 deaths = ceil(damage)
 
 army_factor   = √(N_squad_attacker × armyMin)        armyMin = min(total_attacker, total_defender), fixed at start
@@ -776,13 +785,20 @@ mixed tiers   = header setting (not published by Kingshot — compare with your 
                 Blend: one squad, troop-weighted average att/def, losses spread proportionally
                 Strongest / Weakest first: tiers fight in batches; only the front batch attacks
                 (its own count feeds the army factor) and takes hits; excess damage carries over</pre>
-      <p class="small muted">Source: <a href="https://kingshotsim.com/damage-formula" target="_blank" rel="noopener">kingshotsim.com</a> (damage formula, SkillMod, stat bonuses, rally &amp; troops). Regression anchor: 40,233 T10.1 Inf (+293.66% atk, +251.82% let) vs def 2,557.9, armyMin 78,872, SkillMod 1.26 → <b>189</b> deaths.</p>
+      <p class="small muted">Source: <a href="https://kingshotsim.com/damage-formula" target="_blank" rel="noopener">kingshotsim.com</a> (damage formula, SkillMod, stat bonuses, rally &amp; troops). Regression anchor: 40,233 T10 TG1 Inf (+293.66% atk, +251.82% let) vs def 2,557.9, armyMin 78,872, SkillMod 1.26 → <b>189</b> deaths.</p>
     </div>
     <div class="card">
       <h2>Troop base stats</h2>
       <p class="small muted">Engine values, not the training-panel numbers. Base Lethality = Defense = 10 everywhere.</p>
-      <table class="small"><tr><th>Tier</th>${TYPES.map(t => `<th class="num t-${t}">${t} atk</th><th class="num t-${t}">${t} hp</th>`).join('')}</tr>
-        ${TIER_NAMES.map(n => `<tr><td>${n}</td>${TYPES.map(t => `<td class="num">${TROOP_TIERS[n][t].atk}</td><td class="num">${TROOP_TIERS[n][t].hp}</td>`).join('')}</tr>`).join('')}</table>
+      ${tierTable()}
+    </div>
+    <div class="card">
+      <h2>TrueGold troop skills</h2>
+      ${tgSkillTable()}
+    </div>
+    <div class="card wide">
+      <h2>Widgets (exclusive gear)</h2>
+      <div class="tablewrap">${widgetTable()}</div>
     </div>
     <div class="card">
       <h2>SkillMod op codes</h2>
@@ -808,7 +824,7 @@ mixed tiers   = header setting (not published by Kingshot — compare with your 
           <td>${state.customHeroes[h] ? `<button class="icon danger" data-act="rmhero" data-h="${esc(h)}">✕</button>` : ''}</td></tr>`;
         }).join('')}
       </table></div>
-      <p class="small muted">Not in the API: hero stats for each star level (only max-star Expedition %) and combat stats for T6+ troops — the troop table above is from kingshotsim. Your battle report's bonuses already include hero star stats, so the engine doesn't need them.</p>
+      <p class="small muted">Not in the API: hero stats for each star level (only max-star Expedition %) and combat stats for T6+ troops. The troop table above is from kingshotsim and Absy's open-source simulator. Your battle report's bonuses already include hero star stats, so the engine doesn't need them.</p>
       <h3 style="margin-top:12px">Add / override a hero (first skill)</h3>
       <div class="row" id="newhero">
         <input type="text" id="nh-name" placeholder="Hero name">
@@ -1274,7 +1290,7 @@ $('#btn-export').addEventListener('click', () => {
   a.download = 'kingshot-rally.json'; a.click();
 });
 $('#btn-import').addEventListener('change', async e => {
-  try { state = { ...defaultState(), ...JSON.parse(await e.target.files[0].text()) }; save(); renderAll(); toast('Imported'); }
+  try { state = migrate(JSON.parse(await e.target.files[0].text())); save(); renderAll(); toast('Imported'); }
   catch { toast('Could not read that file'); }
 });
 
@@ -1285,6 +1301,12 @@ function toast(msg) {
   document.body.appendChild(t);
   setTimeout(() => t.remove(), 2600);
 }
+
+bindTierPickers(document, {
+  getPath,
+  onChange: (path, id, key) => { setPath(path, id); save(); renderSide(key); },
+  onError: reason => toast(`Not supported: ${reason}`),
+});
 
 renderAll();
 loadKingshotPro();
