@@ -113,6 +113,20 @@ export function threatKey(results, weights) {
   return [+s.allHeld, s.heldShare, floorStep(s.worstMargin, MARGIN_TIE), s.avgMargin, s.worstMargin];
 }
 
+// Expected-value label for one garrison. "holds all" needs a clean hold against every rally.
+// Rallies that beat it, draws and unfinished fights are named separately.
+export function threatVerdict(results, names) {
+  const named = w => names.filter((_, i) => results[i].winner === w);
+  const held = results.filter(r => r.winner === 'defender').length, total = results.length;
+  const success = total > 0 && held === total;
+  const one = { defender: 'holds', attacker: 'falls', draw: 'draw', timeout: 'no result' };
+  return {
+    success, held, total,
+    label: total === 1 ? one[results[0].winner] : success ? 'holds all' : `holds ${held} of ${total}`,
+    beatenBy: named('attacker'), draws: named('draw'), noResult: named('timeout'),
+  };
+}
+
 // mcs: one monteCarlo() result per rally, starts: [{ own, foe }] troop totals per rally.
 export function threatChance(mcs, starts, weights) {
   const hold = mcs.map(m => m.holdRate);
@@ -133,18 +147,23 @@ export function threatChanceKey(c) {
 // Read a runChain() result as a defence. Counting stops at the first wave that isn't a clean
 // hold: later waves meet a building that has already fallen, even if reinforcements arrive.
 // Waves that send no troops are not attacks and aren't counted.
+// foeLost only includes counted waves. hardest = the wave that ended the streak or, if every wave
+// was held, the one that cost the largest share of the garrison at that point (-1 = none).
 export function chainHold(c) {
-  let held = 0, total = 0, fail = null;
+  let held = 0, total = 0, fail = null, foeLost = 0, hardest = -1, worstShare = -1;
   c.waves.forEach((w, index) => {
     if (sum(w.sent) === 0) return;
     total++;
     if (fail) return;
     if (w.skipped) { fail = { index, kind: 'empty', foeLeft: sum(w.sent), foeShare: 1 }; return; }
+    foeLost += w.r.lost[0];
+    const share = w.r.lost[1] / (sum(w.r.start[1]) || 1);
+    if (share > worstShare) { worstShare = share; hardest = index; }
     if (w.r.winner === 'defender') { held++; return; }
     const foeLeft = sum(w.r.remaining[0]);
     fail = { index, kind: w.r.winner === 'attacker' ? 'broken' : w.r.winner, foeLeft, foeShare: foeLeft / (sum(w.sent) || 1) };
   });
-  return { held, total, fail, allHeld: total > 0 && !fail, left: fail ? 0 : sum(c.final) };
+  return { held, total, fail, allHeld: total > 0 && !fail, left: fail ? 0 : sum(c.final), foeLost, hardest: fail ? fail.index : hardest };
 }
 export function chainHoldKey(c) {
   const h = chainHold(c);

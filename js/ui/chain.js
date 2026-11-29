@@ -9,7 +9,7 @@ import { splitCasualties } from '../casualties.js';
 import { prepareChain, runChain, chainMonteCarlo, remainingAfter } from '../chain.js';
 import { optimizeChain } from '../chainopt.js';
 import { chainHold } from '../objectives.js';
-import { DEFAULT_SEED } from '../solver.js';
+import { DEFAULT_SEED, prepareEntry } from '../solver.js';
 import { fightSide, clone } from '../roles.js';
 import { presetWarning } from '../presets.js';
 import { state, save, job, session, heroes, simOpts, setSide, syncRatio, activeThreat, addThreat, startJob, endJob, cancelJob } from '../state.js';
@@ -45,13 +45,14 @@ function addWaveFromResult(i) {
 export function renderChain() {
   const garrison = state.mode === 'garrison', mode = state.mode;
   const W = waves();
-  const defender = garrison ? state.garrison.mine : state.rally.enemy;
-  const startD = marchTroops(defender).n;
+  const candidate = garrison ? session.garrison.candidate : null;
+  const defender = candidate ? candidate.side : garrison ? state.garrison.mine : state.rally.enemy;
+  const startD = candidate ? candidate.entry.split.n : marchTroops(defender).n;
   const threat = garrison ? activeThreat() : null;
   const text = garrison ? {
     title: 'Hold successive rallies',
-    intro: 'Incoming rallies hit your garrison one after another, in this order. <b>Survivors carry over</b>: each wave meets whatever the one before left, with the same stats, leaders and joiner skills. Add reinforcements if they can arrive before a wave (up to your garrison capacity). Each wave is a copy of an incoming rally.',
-    start: 'My garrison at the start', where: 'My garrison', sent: 'sent',
+    intro: 'Incoming rallies hit your garrison one after another, in this order. <b>Survivors carry over</b>: each wave meets whatever the one before left, with the same stats, leaders and joiner skills. The garrison can\'t be rebuilt between waves: leaders, joiners and troop types don\'t change, and lost troops aren\'t replaced. Only add reinforcements you know can arrive in time (up to your garrison capacity). They fight with the same average tiers as the rest of the garrison. Each wave is a copy of an incoming rally.',
+    start: candidate ? 'Tested garrison at the start' : 'My garrison at the start', where: 'My garrison', sent: 'sent',
     empty: 'No waves yet. Add the incoming rallies in the order you expect them.',
   } : {
     title: 'Rally chain: double &amp; successive rallies',
@@ -66,7 +67,8 @@ export function renderChain() {
       <h2>${text.title}</h2>
       <p class="small muted">${text.intro}</p>
       <div class="row small"><b>${text.start}:</b> <span class="mono">${fmt(sum(startD))}</span> ${typeTroops(startD)}
-        ${+defender.cap > 0 ? `<span class="muted">· capacity ${fmt(+defender.cap)}</span>` : ''} <span class="muted">(edit on "${text.where}")</span></div>
+        ${+defender.cap > 0 ? `<span class="muted">· capacity ${fmt(+defender.cap)}</span>` : ''} <span class="muted">${candidate ? '' : `(edit on "${text.where}")`}</span></div>
+      ${candidate ? `<div class="row note" style="margin-top:8px"><span>Checking <b>${esc(candidate.label)}</b> as it was when you searched, not My garrison. To keep it, press "Use" on that result.</span><span class="spacer"></span><button class="ghost small" data-act="clearcandidate">Check My garrison instead</button></div>` : ''}
       ${garrison ? '' : warnBox(presetWarning(defender, 'garrison'))}
     </div>
     <div class="card wide">
@@ -113,10 +115,12 @@ export function renderChainResults() {
   const out = $('#chain-out');
   if (!out || view.tab !== 'chain') return;
   const garrison = state.mode === 'garrison';
-  const defender = garrison ? state.garrison.mine : state.rally.enemy;
+  const candidate = garrison ? session.garrison.candidate : null;
+  const defender = candidate ? candidate.side : garrison ? state.garrison.mine : state.rally.enemy;
   const W = waves();
   if (!W.length) { out.innerHTML = '<h2>Result</h2><p class="muted">Add at least one wave.</p>'; return; }
   const prep = prepareChain({ defender, waves: W, heroes: heroes() });
+  if (candidate) prep.D0 = prepareEntry(candidate.side, 'garrison', heroes(), candidate.entry);
   if (!sum(prep.D0.troops)) { out.innerHTML = `<h2>Result</h2><p class="muted">Give ${garrison ? 'your garrison' : 'the target garrison'} some troops first.</p>`; return; }
   const c = runChain(prep, simOpts());
   const mc = chainMonteCarlo(prep, 300, { ...simOpts(), seed: DEFAULT_SEED });
@@ -148,7 +152,7 @@ function holdResults(c, mc) {
         timeout: ['draw', `Holds ${h.held} of ${h.total}, then ${fell} has no result (round limit reached)`] }[h.fail.kind]
       || ['lose', `Holds ${h.held} of ${h.total}, then falls to ${fell} (${fmt(h.fail.foeLeft)} attackers left)`];
   return `
-    <div class="verdict ${verdict[0]}">${esc(verdict[1])} <span class="small" style="font-weight:400">(average-luck fights)</span></div>
+    <div class="verdict ${verdict[0]}">${esc(verdict[1])} <span class="small" style="font-weight:400">(expected-value fights)</span></div>
     <div class="kpis">
       <div class="kpi"><div class="k">Chance to hold every wave</div><div class="v">${pct(mc.holdAll, 1)}</div></div>
       <div class="kpi"><div class="k">Average waves held</div><div class="v">${fmt(mc.avgWavesHeld, 2)} / ${h.total}</div></div>
@@ -170,9 +174,9 @@ function holdResults(c, mc) {
 
 function holdSearchCard() {
   return `<div class="card wide">
-    <h2>Find the garrison that holds longest</h2>
-    <p class="small muted">Searches leader trios, joiners and troop splits for your garrison against these waves in order, using the settings and joiner pool on "Find garrisons". It ranks by waves held, then troops left at the end. The waves themselves never change.</p>
-    <button class="primary" data-act="searchwaves" ${waves().length ? '' : 'disabled'}>Find garrisons for these waves</button>
+    <h2>Find the best garrison for this sequence</h2>
+    <p class="small muted">Searches leader trios, joiners and troop splits for your garrison against these waves in order, using the settings and joiner pool on "Find a winning garrison". It looks for one garrison to face the whole sequence, and doesn't rebuild it between waves. It ranks by waves held, then troops left at the end. The waves themselves never change.</p>
+    <button class="primary" data-act="searchwaves" ${waves().length ? '' : 'disabled'}>Find a garrison for these waves</button>
   </div>`;
 }
 
@@ -195,7 +199,7 @@ function breakResults(c, mc) {
     : c.brokenAt != null ? ['win', `Garrison broken on wave ${c.brokenAt + 1}`]
       : ['lose', `Garrison holds after ${n} wave${n > 1 ? 's' : ''}: ${fmt(left)} troops left (${fmt(left / (c.defStartTotal || 1) * 100, 1)}%)`];
   return `
-    <div class="verdict ${verdict[0]}">${verdict[1]} <span class="small" style="font-weight:400">(average-luck fights)</span></div>
+    <div class="verdict ${verdict[0]}">${verdict[1]} <span class="small" style="font-weight:400">(expected-value fights)</span></div>
     <div class="kpis">
       <div class="kpi"><div class="k">Chance to break it with a clean win</div><div class="v">${pct(mc.winByWave[last], 1)}</div></div>
       <div class="kpi"><div class="k">Chance a draw empties it first</div><div class="v">${pct(mc.drawByWave[last], 1)}</div></div>
@@ -214,7 +218,7 @@ function breakResults(c, mc) {
         <td>${sum(w.defLeft) > 0 ? `<button class="ghost small" data-act="findnext" data-k="${k}" title="Search for the rally that best finishes what this wave left">Find next rally</button>` : ''}</td>`,
   })).join('')}
     </table></div>
-    <p class="small muted">The chances come from ${mc.runs} random chains with a fixed seed (skill procs, cavalry bypass and archer volley rolled each round). "Broken by now" counts chains where a rally had troops left when it emptied the garrison. Draws are counted separately. "Find next rally" searches your joiner pool and troops against the garrison left after that wave (average luck).</p>`;
+    <p class="small muted">The chances come from ${mc.runs} random chains with a fixed seed (skill procs, cavalry bypass and archer volley rolled each round). "Broken by now" counts chains where a rally had troops left when it emptied the garrison. Draws are counted separately. "Find next rally" searches your joiner pool and troops against the garrison left after that wave (expected value).</p>`;
 }
 
 function findNext(k) {
@@ -225,7 +229,7 @@ function findNext(k) {
   session.rally.lastSearch = null;
   cancelJob('rally', 'search');
   nav.show('search');
-  toast(`Search target set to what's left after wave ${k + 1}. Press "Find rallies that win".`);
+  toast(`Search target set to what's left after wave ${k + 1}. Press "Find a winning rally".`);
 }
 
 // ---------- rally: chain optimizer ----------
@@ -249,7 +253,7 @@ function chainOptCard() {
   const plans = session.rally.chainPlans;
   return `<div class="card wide">
     <h2>Optimize the chain</h2>
-    <p class="small muted">Finds the joiners and troop split for <b>every wave</b> that break the garrison with the fewest losses on your side. If no plan can, it finds the one that leaves the least standing. A draw isn't a break, so it ranks below any plan that breaks it. Each wave keeps its leader account (stats, leader trio), size and reinforcements from the waves above. Extra waves use "My rally". Joiners come from the manual pool on "Find rallies" (${pool.length} heroes, ${fmt(pool.reduce((a, p) => a + p.count, 0))} players${+state.maxGen ? `, up to Gen ${+state.maxGen}` : ''}).</p>
+    <p class="small muted">Finds the joiners and troop split for <b>every wave</b> that break the garrison with the fewest losses on your side. If no plan can, it finds the one that leaves the least standing. A draw isn't a break, so it ranks below any plan that breaks it. Each wave keeps its leader account (stats, leader trio), size and reinforcements from the waves above. Extra waves use "My rally". Joiners come from the manual pool on "Find a winning rally" (${pool.length} heroes, ${fmt(pool.reduce((a, p) => a + p.count, 0))} players${+state.maxGen ? `, up to Gen ${+state.maxGen}` : ''}).</p>
     <div class="row small" style="margin:8px 0">
       <label>Waves <select data-bind="rally.chainOpt.waves" data-num data-rerender-chain>${opts([1, 2, 3, 4].map(v => [v, v === 1 ? '1 (single rally)' : v]), o.waves)}</select></label>
       <label class="chk"><input type="radio" name="co-shared" data-bind="rally.chainOpt.shared" value="1" data-bool ${o.shared ? 'checked' : ''}> Double rally: each player joins one wave only</label>
@@ -313,7 +317,7 @@ const planWaves = p => p.plan.filter(w => !w.skipped).map(w => ({
 }));
 
 function planHtml({ list, info, start, signature }) {
-  return `<p class="small muted" style="margin-top:10px">${esc(info)}. Plans are ranked by average-luck fights. The chances next to them come from 200 random chains and don't change the order.</p>
+  return `<p class="small muted" style="margin-top:10px">${esc(info)}. Plans are ranked by expected-value fights. The chances next to them come from 200 random chains and don't change the order.</p>
     ${signature !== planSignature() ? warnBox('The setup, waves or settings have changed since these plans were made, so they may be out of date. Optimize again to update them.') : ''}` + list.map((p, i) => `
     <div class="arch ${p.broken ? 'win' : 'lose'}" style="margin-top:10px">
       <div class="row"><span class="t">Plan ${i + 1}: ${p.broken ? `breaks it on wave ${p.brokenAt + 1}` : p.draw ? `draw on wave ${p.brokenAt + 1} (not a break)` : `garrison keeps ${fmt(sum(p.d))} (${fmt(sum(p.d) / (start || 1) * 100, 1)}%)`}</span>
@@ -380,6 +384,7 @@ registerActions({
   optchain: () => { runChainOpt(); },
   cancelopt: () => { cancelJob('rally', 'chainopt'); renderChain(); },
   useplan: ({ i }) => usePlan(+i),
+  clearcandidate: () => { session.garrison.candidate = null; renderChain(); },
   searchwaves: () => {
     if (state.mode !== 'garrison') return;
     if (session.garrison.jobs.search) { toast('A garrison search is already running. Cancel it or wait for it to finish.'); nav.show('search'); return; }

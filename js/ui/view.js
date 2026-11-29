@@ -8,8 +8,8 @@ export const view = { tab: 'enemy' };
 export const nav = { show: () => {}, renderCurrent: () => {} };
 
 export const TABS = {
-  rally: [['enemy', 'Target garrison'], ['mine', 'My rally'], ['sim', 'Simulate'], ['search', 'Find rallies'], ['chain', 'Rally chain'], ['db', 'Database']],
-  garrison: [['enemy', 'Incoming rallies'], ['mine', 'My garrison'], ['sim', 'Simulate'], ['search', 'Find garrisons'], ['chain', 'Hold successive rallies'], ['db', 'Database']],
+  rally: [['enemy', 'Target garrison'], ['mine', 'My rally'], ['sim', 'Simulate'], ['search', 'Find a winning rally'], ['chain', 'Rally chain'], ['db', 'Database']],
+  garrison: [['enemy', 'Incoming rallies'], ['mine', 'My garrison'], ['sim', 'Simulate'], ['search', 'Find a winning garrison'], ['chain', 'Hold successive rallies'], ['db', 'Database']],
 };
 
 // The side editor on screen, as { mode, sideId }, or null. Pasted screenshots go there.

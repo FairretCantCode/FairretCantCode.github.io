@@ -14,7 +14,7 @@ export function renderThreats() {
     $('#tab-enemy').innerHTML = `
     <div class="card">
       <h2>Rallies that might hit you</h2>
-      <p class="muted small">Add every rally you might face. Tick the ones that count for "all ticked rallies" in Find garrisons. Each is a separate fight against your full garrison. For rallies that land one after another, use "Hold successive rallies". Weights are optional (blank = 1): they change the averages, not the worst case.</p>
+      <p class="muted small">Add every rally you might face. Tick the ones that count for "All ticked rallies" on "Find a winning garrison". Each is a separate fight against your full garrison. For rallies that land one after another, use "Hold successive rallies". Weights are optional (blank = 1): they change the averages, not the worst case.</p>
       <div class="tablewrap"><table class="small">
         <tr><th>Edit</th><th>Name</th><th>Counts</th><th class="num">Weight</th><th>Leaders</th><th class="num">Troops</th><th></th></tr>
         ${threats.map((t, i) => `<tr class="${t.id === cur.id ? 'selected' : ''}">

@@ -87,7 +87,7 @@ export function renderSim() {
   <div class="grid">
     ${[presetWarning(F.attacker, 'rally'), presetWarning(F.target, 'garrison')].map((w, i) => (w ? `<div class="wide">${warnBox(`${F.names[i]}: ${w}`)}</div>` : '')).join('')}
     <div class="card wide">
-      <div class="verdict ${verdict[0]}">${esc(verdict[1])} <span class="small" style="font-weight:400">(average-luck fight, ${r.rounds} rounds)</span></div>
+      <div class="verdict ${verdict[0]}">${esc(verdict[1])} <span class="small" style="font-weight:400">(expected-value fight, ${r.rounds} rounds)</span></div>
       <div class="kpis">
         ${chances.map(([k, v]) => `<div class="kpi"><div class="k">${k}</div><div class="v">${pct(v, 1)}</div></div>`).join('')}
         ${mc.timeoutRate ? `<div class="kpi"><div class="k">No result</div><div class="v">${pct(mc.timeoutRate, 1)}</div></div>` : ''}
@@ -99,7 +99,7 @@ export function renderSim() {
         <div class="kpi"><div class="k">SkillMod: your hit</div><div class="v">×${r.skillMod[me].toFixed(3)}</div></div>
         <div class="kpi"><div class="k">SkillMod: their hit</div><div class="v">×${r.skillMod[foe].toFixed(3)}</div></div>
       </div>
-      <p class="small muted" style="margin-top:8px">The verdict is one fight with average luck, where chance skills, cavalry bypass (20%) and archer volley (10%) count as averages. The chances come from ${MC_RUNS} fights that roll them each round, with a fixed seed so they don't change between visits. Near 50%, trust the chances, not the verdict. A draw means both sides are wiped out, so it counts as neither a win nor a hold.</p>
+      <p class="small muted" style="margin-top:8px">The verdict is one expected-value fight, where chance skills, cavalry bypass (20%) and archer volley (10%) count as averages. The chances come from ${MC_RUNS} fights that roll them each round, with a fixed seed so they don't change between visits. Near 50%, trust the chances, not the verdict. A draw means both sides are wiped out, so it counts as neither a win nor a hold.</p>
     </div>
     ${garrison ? threatTable(H) : ''}
     ${armyCard(r, F)}
@@ -145,9 +145,9 @@ function threatTable(H) {
   return `<div class="card wide">
       <h2>Against every incoming rally</h2>
       <p class="small muted">Each rally hits your full garrison. Rallies that arrive one after another are on the "Hold successive rallies" tab.
-        ${s ? ` Your garrison holds against <b>${s.heldCount} of ${s.total}</b> ticked rallies with average luck. Hardest: <b>${esc(counted[s.worst].t.name)}</b>.` : ''}</p>
+        ${s ? ` Your garrison holds against <b>${s.heldCount} of ${s.total}</b> ticked rallies (expected value). Hardest: <b>${esc(counted[s.worst].t.name)}</b>.` : ''}</p>
       <div class="tablewrap"><table class="small">
-        <tr><th>Rally</th><th>In threat list</th><th>Average luck</th><th class="num">Your troops left</th><th class="num">Attackers left</th><th class="num">Hold chance</th><th class="num">Draw</th><th class="num">Falls</th></tr>
+        <tr><th>Rally</th><th>In threat list</th><th>Expected value</th><th class="num">Your troops left</th><th class="num">Attackers left</th><th class="num">Hold chance</th><th class="num">Draw</th><th class="num">Falls</th></tr>
         ${rows.map(({ t, r, v, mc }) => `<tr><td>${esc(t.name)}</td><td>${t.on ? 'yes' : '<span class="muted">no</span>'}</td>${r
     ? `<td>${outcomeBadge(v, ['holds', 'falls'])}</td><td class="num">${fmt(v.ownLeft)}</td><td class="num">${fmt(v.foeLeft)}</td><td class="num">${pct(mc.holdRate)}</td><td class="num">${pct(mc.drawRate)}</td><td class="num">${pct(mc.winRate)}</td>`
     : '<td colspan="6" class="muted">no troops entered</td>'}</tr>`).join('')}

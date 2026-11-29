@@ -65,8 +65,8 @@ for (const m of ['rally', 'garrison']) {
     clean(`${m} ${t}`);
   }
 }
-assert.deepStrictEqual(labels.rally, ['1 · Target garrison', '2 · My rally', '3 · Simulate', '4 · Find rallies', '5 · Rally chain', 'Database']);
-assert.deepStrictEqual(labels.garrison, ['1 · Incoming rallies', '2 · My garrison', '3 · Simulate', '4 · Find garrisons', '5 · Hold successive rallies', 'Database']);
+assert.deepStrictEqual(labels.rally, ['1 · Target garrison', '2 · My rally', '3 · Simulate', '4 · Find a winning rally', '5 · Rally chain', 'Database']);
+assert.deepStrictEqual(labels.garrison, ['1 · Incoming rallies', '2 · My garrison', '3 · Simulate', '4 · Find a winning garrison', '5 · Hold successive rallies', 'Database']);
 // The job and each job's tab are saved.
 mode('garrison'); tab('mine'); mode('rally'); tab('sim'); mode('garrison');
 assert.strictEqual(view.tab, 'mine');

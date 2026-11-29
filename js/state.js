@@ -22,7 +22,8 @@ export const heroes = () => Object.assign(Object.create(null), HERO_DB, state.cu
 export const simOpts = () => ({ fatigue: !!state.fatigue, tierMode: state.tierMode || 'blend' });
 
 // ---------- unsaved results, kept apart for each job ----------
-const blankSession = () => ({ jobs: {}, lastSearch: null, target: null, chainPlans: null, lastSim: null });
+// candidate (garrison): a search result being checked against the successive rallies.
+const blankSession = () => ({ jobs: {}, lastSearch: null, target: null, candidate: null, chainPlans: null, lastSim: null });
 export const session = { rally: blankSession(), garrison: blankSession() };
 // The epoch changes when all the data is replaced (import, reset). Anything that started in an
 // earlier epoch, such as a screenshot being read, is dropped.

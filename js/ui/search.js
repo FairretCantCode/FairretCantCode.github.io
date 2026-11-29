@@ -1,4 +1,4 @@
-// Search tab for both jobs: "Find rallies" and "Find garrisons".
+// Search tab for both jobs: "Find a winning rally" and "Find a winning garrison".
 // A search runs on a snapshot of its inputs. Its result is kept in session[mode] for the job that
 // started it, so switching jobs mid-search can't show or apply it in the other one.
 import { TYPES, LEADER_PRESETS } from '../db.js';
@@ -7,7 +7,7 @@ import { prepareSide, sideTroops } from '../engine.js';
 import { armyLimits, feasibleSplit, allocate, mixFromAlloc, ownedHeroes } from '../army.js';
 import { fightCasualties } from '../casualties.js';
 import { prepareWaves, chainCap } from '../chain.js';
-import { fightView } from '../objectives.js';
+import { fightView, threatVerdict } from '../objectives.js';
 import { rallyScenario, threatScenario, wavesScenario } from '../scenarios.js';
 import { searchSide, SearchStopped, prepareEntry, minSizeFor, ARCHETYPES, DEFAULT_SEED } from '../solver.js';
 import { rosterPoolByLevel, matchRoster } from '../roster.js';
@@ -20,7 +20,7 @@ import {
 } from './dom.js';
 import { outcomeBadge } from './simulate.js';
 import { warnBox } from './side.js';
-import { view } from './view.js';
+import { view, nav } from './view.js';
 
 const MC_RUNS = 200, CHECK_RUNS = 300;
 const roleOf = mode => (mode === 'rally' ? 'rally' : 'garrison');
@@ -137,7 +137,7 @@ export function renderSearch() {
       </table></div>`}
     </div>
     <div class="card wide">
-      <div class="row"><button class="primary" data-act="search" ${running ? 'disabled' : ''}>${garrison ? 'Find garrisons that hold' : 'Find rallies that win'}</button>
+      <div class="row"><button class="primary" data-act="search" ${running ? 'disabled' : ''}>${garrison ? 'Find a winning garrison' : 'Find a winning rally'}</button>
         <button class="ghost" data-act="cancelsearch" ${running ? '' : 'hidden'}>Cancel</button>
         <span class="small muted" id="search-info" role="status"></span></div>
       <div class="progress" id="search-prog" ${running ? '' : 'hidden'}><div></div></div>
@@ -235,18 +235,31 @@ const isStale = L => L.signature !== inputSignature(L.mode);
 const chanceOf = x => x.chance || x.extra;
 const leadersOf = (L, x) => esc(x.preset === 'current' ? trioNames(L.side) : presetName(x.preset));
 
+const verdictOf = (L, x) => threatVerdict(x.results, L.scenario.threats.map(t => t.name));
+const waveName = (L, i) => `wave ${i + 1} (${L.scenario.waves[i]?.name ?? ''})`;
+
+// Who stops this garrison. Draws and unfinished fights aren't losses, so they're listed separately.
+function whoStopsIt(L, x) {
+  if (L.scenario.kind === 'waves') {
+    const f = x.hold.fail;
+    return !f ? [] : [`${{ draw: 'Draw in', timeout: 'No result in' }[f.kind] || 'Falls in'} ${waveName(L, f.index)}`];
+  }
+  if (L.scenario.kind !== 'threats') return [];
+  const v = verdictOf(L, x);
+  return [['Beaten by', v.beatenBy], ['Draw with', v.draws], ['No result against', v.noResult]]
+    .filter(([, list]) => list.length).map(([what, list]) => `${what} ${list.join(', ')}`);
+}
+const stopLines = (L, x) => whoStopsIt(L, x).map(t => `<div class="small muted">${esc(t)}</div>`).join('');
+
 function resultBadge(L, x) {
   if (L.scenario.kind === 'waves') {
     const h = x.hold;
-    if (h.allHeld) return '<span class="badge ok">HOLDS</span>';
-    if (h.fail?.kind === 'draw') return '<span class="badge warn" title="Both sides are wiped out in this wave, so it doesn\'t count as held">draw</span>';
-    return h.fail?.kind === 'timeout' ? '<span class="badge warn">no result</span>' : '<span class="badge bad">falls</span>';
+    if (h.allHeld) return `<span class="badge ok">${h.total > 1 ? `holds all ${h.total} waves` : 'holds'}</span>`;
+    return `<span class="badge ${h.held ? 'warn' : 'bad'}">holds ${h.held} of ${h.total} waves</span>`;
   }
   if (L.scenario.kind === 'threats') {
-    const s = x.summary;
-    if (s.allHeld) return '<span class="badge ok">HOLDS</span>';
-    if (s.heldCount) return `<span class="badge warn">holds ${s.heldCount}/${s.total}</span>`;
-    return outcomeBadge(fightView(x.r, 'garrison'), ['HOLDS', 'falls']);
+    const v = verdictOf(L, x);
+    return `<span class="badge ${v.success ? 'ok' : v.beatenBy.length === v.total ? 'bad' : 'warn'}">${v.label}</span>`;
   }
   return outcomeBadge(fightView(x.r, 'rally'), ['WIN', 'loss']);
 }
@@ -254,7 +267,7 @@ function resultBadge(L, x) {
 const threatLine = (L, x, i) => {
   const v = fightView(x.results[i], 'garrison');
   const c = chanceOf(x);
-  return `${esc(L.scenario.threats[i].name)}: ${outcomeBadge(v, ['holds', 'falls'])} ${fmt(v.ownLeft)} left, ${fmt(v.foeLeft)} attackers left${c ? ` · hold chance ${pct(c.mcs[i].holdRate)}, draw ${pct(c.mcs[i].drawRate)}` : ''}`;
+  return `${esc(L.scenario.threats[i].name)}: ${outcomeBadge(v, ['holds', 'falls'])} ${fmt(v.ownLeft)} troops left, attackers lose ${fmt(v.foeLost)}, ${fmt(v.foeLeft)} attackers left${c ? ` · hold chance ${pct(c.mcs[i].holdRate)}, draw ${pct(c.mcs[i].drawRate)}` : ''}`;
 };
 
 // Columns for each kind of search: [heading, title, cell(L, x)]
@@ -268,15 +281,16 @@ const COLUMNS = {
     ['Rounds', '', (L, x) => x.r.rounds],
   ],
   threats: [
-    ['Worst case', 'The hardest rally for this garrison, with average luck', (L, x) => {
-      const v = fightView(x.r, 'garrison'), name = L.scenario.threats.length > 1 ? `${esc(L.scenario.threats[x.summary.worst].name)}: ` : '';
-      return `${name}${v.success ? `${fmt(v.ownLeft)} left (${pct(v.ownLeft / v.ownStart)})` : `${fmt(v.foeLeft)} attackers left (${pct(v.foeLeft / v.foeStart)})`}`;
-    }],
+    ['Worst attacker', 'The hardest attacker for this garrison (expected value)', (L, x) => esc(L.scenario.threats[x.summary.worst].name)],
+    ['Troops left', 'Against the worst attacker (expected value)', (L, x) => { const v = fightView(x.r, 'garrison'); return `${fmt(v.ownLeft)} <div class="small muted">${pct(v.ownLeft / v.ownStart)}</div>`; }],
+    ['Attacker losses', 'In the fight with the worst attacker (expected value)', (L, x) => { const v = fightView(x.r, 'garrison'); return `${fmt(v.foeLost)} <div class="small muted">${fmt(v.foeLeft)} left</div>`; }],
     ['Average margin', 'Weighted average of (share of your troops left − share of attackers left). 100% is perfect, −100% the worst.', (L, x) => pct(x.summary.avgMargin, 1)],
   ],
   waves: [
     ['Waves held', 'Clean holds before the first wave that isn\'t one', (L, x) => `${x.hold.held} / ${x.hold.total}`],
+    ['Worst attacker', 'The wave that ended the streak. If every wave was held: the one that cost the largest share of your garrison at that point.', (L, x) => (x.hold.hardest < 0 ? '—' : esc(waveName(L, x.hold.hardest)))],
     ['Troops left', 'After the last wave, if every wave was held', (L, x) => (x.hold.allHeld ? fmt(x.hold.left) : '—')],
+    ['Attacker losses', 'Over all counted waves, up to and including the one that ended the streak', (L, x) => fmt(x.hold.foeLost)],
     ['Attackers left', 'In the wave that ended the streak', (L, x) => (x.hold.fail ? fmt(x.hold.fail.foeLeft) : '—')],
   ],
 };
@@ -288,7 +302,7 @@ const CHANCE = {
 
 function minText(m) {
   if (m.size == null) return `<span title="Tested ${m.tested} sizes up to ${fmt(m.hi)}">none up to ${fmt(m.hi)}</span>`;
-  if (m.monotonic) return `<span title="The smallest size found with average luck. All larger sizes sampled also worked (${m.tested} tested, up to ${fmt(m.hi)}). Sizes in between weren't all tested.">${fmt(m.size)}</span>`;
+  if (m.monotonic) return `<span title="The smallest size found in expected value. All larger sizes sampled also worked (${m.tested} tested, up to ${fmt(m.hi)}). Sizes in between weren't all tested.">${fmt(m.size)}</span>`;
   return `${fmt(m.size)} <span class="badge warn" title="Larger isn't always better here: ${esc(m.failsAbove.slice(0, 4).map(v => fmt(v)).join(', '))}${m.failsAbove.length > 4 ? ' and others' : ''} failed">not steady</span>
     <div class="small muted">${m.reliableFrom ? `all sampled sizes work from ${fmt(m.reliableFrom)}` : 'the largest sizes fail'}</div>`;
 }
@@ -305,7 +319,22 @@ function rankingText(L) {
     threats: 'worst hold chance, then average hold chance (both in 5-point steps), then the worst average margin, then the average margin',
     waves: 'average waves held (in 0.05-wave steps), then average troops left, then fewest attackers left',
   }[kind];
-  return `<p class="small muted"><b>How it's ranked.</b> The ${n} rows marked MC come first, ordered by their chances from ${L.out.mcRuns} random fights per opponent: ${mc}. The rest are ordered by one fight with average luck: ${avg}. The MC rows were chosen with that same average-luck ranking, so a set that only looks good with luck can be missed. The random fights use a fixed seed (${L.out.seed}), so the same search gives the same order. Result, losses and troops left are always average luck. A draw is neither a win nor a hold. "Check" adds the chances for one row (${CHECK_RUNS} random fights) and looks for its smallest working size, without changing the order.</p>`;
+  return `<p class="small muted"><b>How it's ranked.</b> The ${n} rows marked MC come first, ordered by their chances from ${L.out.mcRuns} random fights per opponent: ${mc}. The rest are ordered by one expected-value fight: ${avg}. The MC rows were chosen with that same expected-value ranking, so a set that only looks good with luck can be missed. The random fights use a fixed seed (${L.out.seed}), so the same search gives the same order. Result, losses and troops left are always expected value. A draw is neither a win nor a hold. "Check" adds the chances for one row (${CHECK_RUNS} random fights) and looks for its smallest working size, without changing the order.</p>`;
+}
+
+// Shown when nothing succeeds. These never call a partial hold a win.
+function noneText(L) {
+  const size = `with ${fmt(L.capacity)} troops (expected value).`;
+  if (L.scenario.kind === 'waves') return `No tested garrison holds every wave ${size}`;
+  if (L.scenario.kind === 'threats') return `No tested garrison holds against ${L.scenario.threats.length > 1 ? `all ${L.scenario.threats.length} attackers` : esc(L.label)} ${size}`;
+  return `No tested rally wins ${size}`;
+}
+function closestText(L) {
+  const waves = L.scenario.kind === 'waves';
+  if (!waves && L.scenario.threats.length < 2) return '';
+  const most = Math.max(...L.out.results.map(x => (waves ? x.hold.held : x.summary.heldCount)));
+  const total = waves ? L.out.results[0].hold.total : L.scenario.threats.length;
+  return `The most any of them holds is ${most} of ${total} ${waves ? 'waves' : 'attackers'}.`;
 }
 
 export function renderResults() {
@@ -334,45 +363,48 @@ export function renderResults() {
   const row = (x, i) => {
     const c = chanceOf(x);
     const min = x.min ? minText(x.min) : '';
-    return `${i === out.checked && i ? `<tr class="divider"><td colspan="${width}">Not checked with random fights: ranked by average luck only</td></tr>` : ''}<tr>
+    return `${i === out.checked && i ? `<tr class="divider"><td colspan="${width}">Not checked with random fights: ranked by expected value only</td></tr>` : ''}<tr>
     <td>${i + 1}${x.chance ? ' <span class="badge gold" title="Ranked by random fights">MC</span>' : ''}</td>
-    <td>${resultBadge(L, x)}</td>
+    <td>${resultBadge(L, x)}${stopLines(L, x)}</td>
     <td class="small">${leadersOf(L, x)}</td>
-    <td class="small">${heroTags(x.joiners)}${x.alternatives.length ? `<div class="muted" title="${esc(x.alternatives.map(a => a.join(', ')).join('\n'))}">+ ${x.alternatives.length === 8 ? '8 or more' : x.alternatives.length} equal set${x.alternatives.length > 1 ? 's' : ''} (average luck)</div>` : ''}</td>
+    <td class="small">${heroTags(x.joiners)}${x.alternatives.length ? `<div class="muted" title="${esc(x.alternatives.map(a => a.join(', ')).join('\n'))}">+ ${x.alternatives.length === 8 ? '8 or more' : x.alternatives.length} equal set${x.alternatives.length > 1 ? 's' : ''} (expected value)</div>` : ''}</td>
     <td>${splitBar(x.split.n)}<span class="small mono">${x.split.pct.inf}/${x.split.pct.cav}/${x.split.pct.arc}</span></td>
     ${cols.map(([, , cell]) => `<td class="num">${cell(L, x)}</td>`).join('')}
     <td class="num">${c ? chance[2](c, L) : '—'}</td>
     <td class="num">${c ? pct(c.draw) : '—'}</td>
     <td class="num">${min || `<button class="icon" data-act="wr" data-i="${i}" title="Random-fight chances and the smallest size that works" ${x.checking ? 'disabled' : ''}>${x.checking ? '…' : 'Check'}</button>`}</td>
-    <td class="nowrap"><button class="ghost small" data-act="applyres" data-i="${i}" title="Load into ${mineName(L.mode)}">Use</button>${garrison ? '' : ` <button class="ghost small" data-act="addwaveres" data-i="${i}" title="Add to the rally chain">+ Wave</button>`}</td>
+    <td class="nowrap"><button class="ghost small" data-act="applyres" data-i="${i}" title="Load into ${mineName(L.mode)}">Use</button> ${garrison ? `<button class="ghost small" data-act="checkwaves" data-i="${i}" title="Test this garrison against the waves on Hold successive rallies. My garrison doesn't change.">Check waves</button>` : `<button class="ghost small" data-act="addwaveres" data-i="${i}" title="Add to the rally chain">+ Wave</button>`}</td>
     <td>${kind === 'threats' && x.results.length > 1 ? `<details class="small"><summary>Each rally</summary>${x.results.map((_, k) => `<div class="nowrap">${threatLine(L, x, k)}</div>`).join('')}</details>` : ''}</td>
   </tr>`;
   };
   const archText = x => {
     const c = chanceOf(x);
     const chances = c ? ` · ${garrison ? (kind === 'waves' ? 'all held' : 'hold') : 'win'} chance ${pct(c.success)}, draw ${pct(c.draw)}` : '';
-    if (kind === 'waves') return `holds ${x.hold.held} of ${x.hold.total} waves${x.hold.allHeld ? `, ${fmt(x.hold.left)} left` : ''}${chances}`;
-    if (kind === 'threats') return `${x.summary.allHeld ? 'holds' : `holds ${x.summary.heldCount} of ${x.summary.total}`} · worst margin ${pct(x.summary.worstMargin, 1)}${chances}`;
+    if (kind === 'waves') return `${x.hold.allHeld ? `${fmt(x.hold.left)} troops left` : `${fmt(x.hold.fail?.foeLeft)} attackers left when the streak ends`}${chances}`;
+    if (kind === 'threats') return `worst attacker ${esc(L.scenario.threats[x.summary.worst].name)} · margin ${pct(x.summary.worstMargin, 1)}${chances}`;
     return `${x.success ? `lose ${fmt(x.r.lost[0])} to destroy ${fmt(x.r.lost[1])}` : `destroys ${fmt(x.r.lost[1])} of ${fmt(sum(x.r.start[1]))}`}${chances}`;
   };
   const summary = good
-    ? `<b class="t-cav">${good}</b> of the ${results.length} results below ${garrison ? (kind === 'waves' ? 'hold every wave' : 'hold against every rally searched') : 'win'} with average luck.`
-    : `<span class="danger">With average luck, no tested ${garrison ? 'garrison holds against all of this' : 'rally wins'} at ${fmt(L.capacity)} troops.</span> The best attempts are below. Try more troops, other joiners, or check the stats.`;
+    ? `<b class="t-cav">${good}</b> of the ${results.length} results below ${garrison ? (kind === 'waves' ? 'hold every wave' : `hold against ${L.scenario.threats.length > 1 ? 'all the attackers searched' : esc(L.label)}`) : 'win'} (expected value).`
+    : `<b class="danger">${noneText(L)}</b> The ${garrison ? 'garrisons' : 'rallies'} below are only the closest options${garrison ? `, not winning garrisons. ${closestText(L)}` : ', and none of them wins.'} Try more troops, other joiners, or check the stats.`;
   box.innerHTML = `${notes}
-    <h2 class="section">Best of each army type</h2>
+    <p class="${good ? '' : 'note warnbox'}">${summary}</p>
+    <h2 class="section">${good ? 'Best of each army type' : `Closest of each army type (none ${garrison ? 'holds' : 'wins'}${kind === 'threats' && L.scenario.threats.length > 1 ? ' against all' : kind === 'waves' ? ' every wave' : ''})`}</h2>
+    <p class="small muted">Verdicts are expected value: one fight per attacker, with chances counted as averages. The hold${garrison ? '' : ', win'} and draw chances come from random fights, so they can disagree with a close verdict.</p>
     <div class="archetypes">${ARCHETYPES.map(a => {
     const b = bestByArch[a];
     if (!b) return `<div class="arch"><div class="t">${a}</div><div class="small muted">Not possible with these limits or this split step</div></div>`;
     return `<div class="arch ${b.success ? 'win' : 'lose'}"><div class="t">${a} ${resultBadge(L, b)}</div>
         <div class="small">${b.split.pct.inf}/${b.split.pct.cav}/${b.split.pct.arc} · ${leadersOf(L, b)}</div>
         <div class="small muted">${esc(b.joiners.join(', ')) || 'no joiners'}</div>
+        ${stopLines(L, b)}
         <div class="small">${archText(b)}</div></div>`;
   }).join('')}</div>
-    <p class="small">${summary}</p>
+    <h2 class="section">${good ? 'Ranked results' : 'Closest options'}</h2>
     ${never.length ? warnBox(`None of these results holds against ${never.join(', ')}. The other rallies still shape the ranking. To find the best garrison without ${never.length > 1 ? 'them' : 'it'}, untick ${never.length > 1 ? 'them' : 'it'} on Incoming rallies.`) : ''}
     ${out.trimmed ? warnBox('There were too many strong joiner sets to test them all on every split, so some were dropped after quick test fights. A slightly better set may be missing.') : ''}
     <div class="tablewrap"><table class="results">
-      <tr><th>#</th><th>Result</th><th>Leaders</th><th>Joiners (4 count)</th><th>Inf/Cav/Arc %</th>${cols.map(([h, t]) => `<th class="num" title="${esc(t)}">${h}</th>`).join('')}<th class="num" title="${esc(chance[1])}">${chance[0]}</th><th class="num" title="${kind === 'threats' ? 'The highest draw chance against any one rally' : 'Both sides wiped out: neither a win nor a hold'}">Draw</th><th class="num" title="Average luck, same troop mix and tiers">Smallest size</th><th></th><th></th></tr>
+      <tr><th>#</th><th>Result (expected value)</th><th>Leaders</th><th>Joiners (4 count)</th><th>Inf/Cav/Arc %</th>${cols.map(([h, t]) => `<th class="num" title="${esc(t)}">${h}</th>`).join('')}<th class="num" title="${esc(chance[1])}">${chance[0]}</th><th class="num" title="${kind === 'threats' ? 'The highest draw chance against any one rally' : 'Both sides wiped out: neither a win nor a hold'}">Draw</th><th class="num" title="Expected value, same troop mix and tiers">Smallest size</th><th></th><th></th></tr>
       ${results.map(row).join('')}
     </table></div>
     ${rankingText(L)}
@@ -445,8 +477,26 @@ function applyResult(i) {
   renderResults();
   const now = sideTroops(next);
   const exact = TYPES.every(t => now[t] === x.split.n[t]);
+  // The troops can match while the result doesn't: who sends them decides the tier mix. So replay
+  // the search's own fights with the side that was just loaded.
+  if (exact && !sameResult(L.scenario.evaluate(prepareSide(fightSide(next, L.role), L.heroes)).key, x.key)) {
+    toast(`Loaded into ${mineName(L.mode)}, but the result will differ from the search: these players send a different mix of troop tiers. Check it on Simulate, or search with "Use the real army".`);
+    return;
+  }
   toast(exact ? `Loaded into ${mineName(L.mode)}${alloc ? ', with heroes and troops for each player' : '. The leader makes up the rest of each troop type'}`
     : `Loaded the heroes, but the troops don't match this result (${TYPES.map(t => fmt(now[t])).join(' / ')} instead of ${TYPES.map(t => fmt(x.split.n[t])).join(' / ')}): players' troops or the capacity don't fit it. Adjust them before relying on this result.`);
+}
+
+// Rounding can differ by a troop when skills are added in another order, so allow a tiny gap.
+const sameResult = (a, b) => a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) <= 1e-4 * Math.max(1, Math.abs(v)));
+
+// Test a garrison result against the successive rallies, without loading it into My garrison.
+function checkWaves(i) {
+  const L = currentResult(), x = L?.out.results[i];
+  if (L?.mode !== 'garrison' || !x) return;
+  session.garrison.candidate = { label: `search result ${i + 1} (${x.joiners.join(', ') || 'no joiners'})`, side: L.side, entry: x };
+  nav.show('chain');
+  if (!state.garrison.chain.waves.length) toast('Add the waves this garrison should face');
 }
 
 // For the chain tab: result i of this job, with the side it was found for.
@@ -461,5 +511,6 @@ registerActions({
   cancelsearch: () => { cancelJob(state.mode, 'search'); renderSearch(); },
   wr: ({ i }) => checkResult(+i),
   applyres: ({ i }) => applyResult(+i),
+  checkwaves: ({ i }) => checkWaves(+i),
   cleartarget: () => { session.rally.target = null; session.rally.lastSearch = null; cancelJob('rally', 'search'); renderSearch(); },
 });

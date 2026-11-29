@@ -351,7 +351,12 @@ export async function searchSide({
     checked.sort((a, b) => compareKeys(a.chance.key, b.chance.key) || compareKeys(a.key, b.key));
     const inList = new Set(checked);
     results = [...checked, ...results.filter(e => !inList.has(e))];
-    for (const a of Object.keys(bestByArch)) bestByArch[a] = checked.find(e => archetype(e.split.pct) === a) || bestByArch[a];
+    // Best of each army type: in random-fight order, but if anything of that type succeeds in
+    // expected value, use one that does, so the card doesn't wrongly say the type can't.
+    for (const a of Object.keys(bestByArch)) {
+      const ofType = checked.filter(e => archetype(e.split.pct) === a);
+      bestByArch[a] = ofType.find(e => e.success) || ofType[0] || bestByArch[a];
+    }
   }
   onProgress?.(1);
   const finalCount = Math.max(topN, checked.length);
