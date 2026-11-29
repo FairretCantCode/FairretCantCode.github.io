@@ -195,11 +195,12 @@ for (const locked of [true, false]) {
 
   // ---------- Export: this page now, plus the newest saved data, all during the click ----------
   const exportFrom = p => {
-    let blob = null;
-    URL.createObjectURL = b => { blob = b; return 'blob:test'; };
+    let opened = false, text = null;
+    globalThis.showSaveFilePicker = async () => { opened = true; return { name: 'x.json', createWritable: async () => ({ write: async t => { text = t; }, close: async () => {} }) }; };
     p.click('#btn-export');
-    assert.ok(blob, 'nothing is awaited before saving');
-    return blob.text();
+    assert.ok(opened, 'nothing is awaited before the Save window opens');
+    assert.ok(p.$('#btn-export').disabled, 'one Save window at a time');
+    return until(() => text != null && !p.$('#btn-export').disabled, 'export').then(() => { delete globalThis.showSaveFilePicker; return text; });
   };
   {
     S.held = true; // the Rally page hasn't been told about this change

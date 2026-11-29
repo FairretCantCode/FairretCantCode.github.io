@@ -1,0 +1,251 @@
+// Review and apply screen for screenshots. The app passes everything in, so this module never
+// touches app state.
+//
+//   const ui = createOcrUI({
+//     esc,                       // HTML escape helper
+//     getHeroes: () => heroes,   // {name: {cls, rarity, ...}}
+//     getDestinations,           // () => [{id, label}, ...], read every time, so the list can change
+//     resolveLevel,              // resolveLevel from db.js, or null (levels are then info only)
+//     onApply(id, patch),        // writes the patch (see applyPatch) -> {applied, skipped}
+//   });
+//   ui.start(panel, files, crop) // reads files for a panel. A newer upload replaces an older one
+//   ui.mount(panel, element)     // shows that panel's results. Call it after every re-render
+//   ui.dispose(panel)            // drops a removed panel's results, previews and listeners
+//
+// 'panel' is any name the page chooses. Panels share nothing: no element ids, no listeners on the
+// page itself, and no browser storage. It works on any page, with any number of panels.
+//
+// Every screenshot keeps its own results: values are never merged across files. Nothing is
+// applied until a destination is picked.
+import { TYPES, TYPE_NAMES } from './db.js';
+import { heroesInDisplayOrder, STAT_KEYS, STAT_NAMES } from './ocr-order.js';
+import { availableParts, buildPatch, heroSkills, issues, makeDraft, PARTS, usable } from './ocr-patch.js';
+import { readFile, withWorker } from './ocr.js';
+import { parseNum } from './numfmt.js';
+
+// Loads this module's own stylesheet, whatever page it's used on.
+const CSS_URL = new URL('../ocr.css', import.meta.url).href;
+function loadCSS() {
+  if ([...document.styleSheets].some(s => s.href === CSS_URL) || document.querySelector('link[data-ocr-css]')) return;
+  const l = document.createElement('link');
+  l.rel = 'stylesheet'; l.href = CSS_URL; l.dataset.ocrCss = '';
+  document.head.appendChild(l);
+}
+
+const PART_NAMES = { stats: 'Stats', troops: 'Troop counts', level: 'Troop levels', heroes: 'Heroes + widgets + assumed skills' };
+const SIDE_NAMES = { left: 'Left side', right: 'Right side' };
+const GEAR_NAMES = ['helmet', 'gloves', 'chest', 'boots'];
+class Stale extends Error {}
+
+// Validates a typed value. -> number, 'none' (TrueGold), text (hero), null (blank) or undefined (invalid)
+export function parseEdit(path, text) {
+  const s = String(text ?? '').trim(), kind = path[0] === 'heroes' ? path[2] : path[0];
+  if (s === '') return null;
+  if (kind === 'hero') return s;
+  if (kind === 'tg' && s === 'none') return 'none';
+  const n = kind === 'troops' ? parseNum(s) : Number(s.replace(/[+%\s]/g, ''));
+  if (!Number.isFinite(n)) return undefined;
+  const whole = (lo, hi) => (Number.isInteger(n) && n >= lo && n <= hi ? n : undefined);
+  if (kind === 'stats') return n >= -100 && n < 10000 ? n : undefined;
+  if (kind === 'troops') return whole(0, 1e9);
+  if (kind === 'level') return path[0] === 'heroes' ? whole(1, 200) : n >= 1 && n <= 20 ? n : undefined;
+  if (kind === 'tg') return whole(1, 8);
+  if (kind === 'stars' || kind === 'skills') return whole(0, 5);
+  if (kind === 'widget') return whole(0, 10);
+  return undefined;
+}
+
+export function createOcrUI({ esc, getHeroes, getDestinations, resolveLevel = null, onApply }) {
+  const jobs = {}, mounted = {}, listeners = new WeakMap();
+  loadCSS();
+
+  function draw(key) {
+    const el = mounted[key];
+    if (!el?.isConnected) return;
+    const job = jobs[key];
+    if (!job) { el.innerHTML = ''; return; }
+    el.innerHTML = `${job.running ? `<div class="small muted">Reading screenshot ${job.at + 1} of ${job.items.length}…</div><div class="progress"><div style="width:${progressOf(job)}%"></div></div>` : ''}
+      ${job.items.map((it, i) => (it.error || it.sides ? fileView(it, i, job.items.length) : '')).join('')}`;
+  }
+  const progressOf = (job) => Math.round((job.at + job.progress) / Math.max(1, job.items.length) * 100);
+
+  function fileView(it, i, total) {
+    const head = `<h3 style="margin-top:12px">Screenshot ${i + 1}${total > 1 ? ` of ${total}` : ''}</h3><img class="ocr-thumb" src="${esc(it.url)}" alt="Screenshot ${i + 1}">`;
+    if (it.error) return `<div class="ocr-file">${head}<p class="danger small">${esc(it.error)}</p></div>`;
+    const found = Object.entries(it.found).filter(([, v]) => v).map(([k]) => ({ stats: 'stats', troops: 'troops', heroes: 'heroes' })[k]);
+    return `<div class="ocr-file">${head}
+      <p class="small muted">${found.length ? `Found: ${found.join(', ')}. This screenshot's values stay separate from your other screenshots, which may be from different battles. The game's left side isn't always the attacker, so choose where each side goes.` : 'No stats, troops or heroes were found. Try a sharper screenshot, or type the values in.'}</p>
+      ${it.warnings.map(w => `<p class="small warn">${esc(w)}</p>`).join('')}
+      ${Object.entries(it.sides).map(([name, s]) => sideView(s, `${i}.${name}`, SIDE_NAMES[name])).join('')}</div>`;
+  }
+
+  const mark = (f) => (usable(f) ? 'ok' : f.value == null ? 'missing' : 'review');
+  function tip(f) { return [f.confirmed ? 'confirmed by you' : f.status === 'ok' ? 'clear read' : f.value == null ? 'not read' : 'check this', f.confidence && !f.confirmed ? `confidence ${f.confidence}%` : '', f.why].filter(Boolean).join(' · '); }
+  function conf(f) { return f.confirmed ? '✓' : f.status === 'ok' ? `${f.confidence}%` : f.value == null ? 'blank' : `? ${f.confidence}%`; }
+  const confirmBox = (f, path, label) => (f.status !== 'ok' && f.value != null ? `<label class="small ocr-ok"><input type="checkbox" data-ocr-confirm="${path}" aria-label="Confirm ${esc(label)}" ${f.confirmed ? 'checked' : ''}> right</label>` : '');
+  function input(f, path, label, width = 72) {
+    return `<span class="ocr-cell ${mark(f)}" title="${esc(tip(f))}"><input type="text" inputmode="decimal" class="numfield" style="width:${width}px" data-ocr-field="${path}" value="${esc(f.value ?? '')}" aria-label="${esc(label)}"><small>${esc(conf(f))}</small>${confirmBox(f, path, label)}</span>`;
+  }
+  const options = (list, cur) => list.map(([v, l]) => `<option value="${esc(v)}" ${String(cur ?? '') === String(v) ? 'selected' : ''}>${esc(l)}</option>`).join('');
+
+  function sideView(s, id, name) {
+    const { draft } = s, has = availableParts(draft), heroes = getHeroes();
+    const shown = (...fs) => fs.some(f => f.value != null || f.why);
+    const anyStats = TYPES.some(t => STAT_KEYS.some(k => shown(draft.stats[t][k])));
+    const anyTroops = TYPES.some(t => shown(draft.troops[t], draft.level[t]) || draft.tg[t].state !== 'unknown');
+    const heroRows = heroesInDisplayOrder(draft.heroes, TYPES).filter(r => r.hero);
+    if (!anyStats && !anyTroops && !heroRows.length) return '';
+    const todo = issues(draft);
+    const tgOpts = [['', '? unknown'], ['none', 'no badge'], ...[1, 2, 3, 4, 5, 6, 7, 8].map(n => [n, `TG${n}`])];
+    return `<div class="card ocr-side"><b>${name}</b>
+      ${anyStats ? `<div class="tablewrap"><table class="small"><tr><th></th>${STAT_KEYS.map(k => `<th class="num">${STAT_NAMES[k]} %</th>`).join('')}</tr>
+        ${TYPES.map(t => `<tr><td class="t-${t}">${TYPE_NAMES[t]}</td>${STAT_KEYS.map(k => `<td class="num">${input(draft.stats[t][k], `${id}.stats.${t}.${k}`, `${name} ${TYPE_NAMES[t]} ${STAT_NAMES[k]}`)}</td>`).join('')}</tr>`).join('')}</table></div>` : ''}
+      ${anyTroops ? `<div class="tablewrap"><table class="small"><tr><th></th><th class="num">Troops</th><th class="num">Level shown</th><th>TrueGold badge</th></tr>
+        ${TYPES.map(t => `<tr><td class="t-${t}">${TYPE_NAMES[t]}</td><td class="num">${input(draft.troops[t], `${id}.troops.${t}`, `${name} ${TYPE_NAMES[t]} troops`, 96)}</td>
+          <td class="num">${input(draft.level[t], `${id}.level.${t}`, `${name} ${TYPE_NAMES[t]} troop level`, 56)}</td>
+          <td><span class="ocr-cell ${mark(draft.tg[t])}" title="${esc(tip(draft.tg[t]))}"><select data-ocr-field="${id}.tg.${t}" aria-label="${esc(`${name} ${TYPE_NAMES[t]} TrueGold badge`)}">${options(tgOpts, draft.tg[t].value)}</select><small>${esc(conf(draft.tg[t]))}</small>${confirmBox(draft.tg[t], `${id}.tg.${t}`, 'TrueGold badge')}</span></td></tr>`).join('')}</table></div>
+        <p class="small muted">Types are in the game's order: Infantry, Cavalry, Archer. The level shown is an average over that type's whole army, not a troop tier. Troop counts are for the whole side: they go in the leader row, and any joiner troops are added on top.</p>
+        <p class="small muted">${resolveLevel ? 'Applying troop levels replaces the troop tiers: for each type applied, the side\'s tier becomes this average and the leader\'s and every joiner\'s own tier is cleared. A type with an unknown badge isn\'t applied until you choose one.' : 'Troop levels and TrueGold badges are for information only in this version, so they can\'t be applied yet.'}</p>` : ''}
+      ${heroRows.map(({ type, hero }) => heroView(hero, type, id, name, heroes)).join('')}
+      ${heroRows.length ? '<p class="small muted">Screenshots don\'t show skill levels. Levels marked "assumed" are the highest the stars allow, so change them if the real ones are lower. Gear levels are for information only and aren\'t turned into stats. Applying heroes also turns off a leader preset.</p>' : ''}
+      ${todo.length ? `<details open><summary>Blank or needs checking (${todo.length}). These aren't applied until you fill them in or tick "right".</summary><ul class="small">${todo.map(x => `<li>${esc(x.label)}: ${esc(x.why)}</li>`).join('')}</ul></details>` : ''}
+      <div class="row small ocr-apply">
+        ${PARTS.map(p => { const off = !has[p] || (p === 'level' && !resolveLevel); return `<label class="chk"><input type="checkbox" data-ocr-part="${id}.${p}" ${s.parts[p] && !off ? 'checked' : ''} ${off ? 'disabled' : ''}> ${PART_NAMES[p]}</label>`; }).join('')}
+      </div>
+      <div class="row small"><label>Apply to <select data-ocr-dest="${id}">${options([['', 'choose…'], ...getDestinations().map(d => [d.id, d.label])], s.dest)}</select></label>
+        <button type="button" class="primary" data-ocr-apply="${id}" ${getDestinations().some(d => d.id === s.dest) ? '' : 'disabled'}>Apply</button></div>
+      ${anyStats ? '<p class="small muted">Report bonuses already include hero stats and gear, so applying stats also sets "battle-report totals". That way they aren\'t counted twice.</p>' : ''}
+      ${s.result ? `<p class="small" role="status">${esc(s.result)}</p>` : ''}</div>`;
+  }
+
+  function heroView(h, type, id, name, heroes) {
+    const p = `${id}.heroes.${type}`, sk = heroSkills(h, heroes), T = TYPE_NAMES[type];
+    const list = Object.keys(heroes).filter(n => heroes[n].cls === type).sort();
+    const suggest = h.candidates.map(c => `${c.name} ${Math.round(c.score * 100)}%`).join(', ');
+    const val = (c) => (c?.value != null ? `${c.value}${c.status === 'ok' ? '' : '?'}` : c?.state === 'none' ? 'none' : '—');
+    return `<div class="ocr-hero"><b class="t-${type}">${T}</b>
+      <label class="small">Hero <span class="ocr-cell ${mark(h.hero)}" title="${esc(tip(h.hero))}"><select data-ocr-field="${p}.hero" aria-label="${esc(`${name} ${T} hero`)}">${options([['', 'Unknown: pick a hero'], ...list.map(n => [n, n])], h.hero.value)}</select><small>${esc(conf(h.hero))}</small></span></label>
+      <span class="small muted">Closest portraits: ${esc(suggest || 'none')}</span>
+      <div class="row small"><label>Level ${input(h.level, `${p}.level`, `${name} ${T} hero level`, 48)}</label>
+        <label>Stars ${input(h.stars, `${p}.stars`, `${name} ${T} stars`, 40)}</label>${h.sub ? `<span class="muted">+${h.sub}/6</span>` : ''}
+        <label>Widget ${input(h.widget, `${p}.widget`, `${name} ${T} widget level`, 40)}</label></div>
+      <div class="row small">Expedition skills ${[0, 1, 2].map(i => `<label>${i + 1} <select data-ocr-field="${p}.skills.${i}" aria-label="${esc(`${name} ${T} skill ${i + 1}`)}">${options([['', sk.rule.levels[i] != null ? `${sk.rule.levels[i]} (assumed)` : 'not set'], ...[0, 1, 2, 3, 4, 5].map(n => [n, n])], h.skills[i])}</select>${sk.assumed[i] ? ' <span class="badge warn">assumed</span>' : ''}</label>`).join('')}</div>
+      <p class="small muted">${esc(sk.rule.reason)}</p>
+      <p class="small muted">Gear (info only): ${esc(GEAR_NAMES.map(g => `${g} +${val(h.gear[g]?.plus)}, mastery ${val(h.gear[g]?.mastery)}`).join(' · '))}</p></div>`;
+  }
+
+  // ---------------- events (delegated on the mounted element) ----------------
+  function locate(key, path) {
+    const [i, side, ...rest] = path.split('.');
+    const s = jobs[key]?.items[+i]?.sides?.[side];
+    return s && { s, rest };
+  }
+  function fieldAt(draft, rest) {
+    let o = draft;
+    for (const k of rest) o = o?.[k];
+    return o;
+  }
+  function edit(key, el) {
+    const hit = locate(key, el.dataset.ocrField);
+    if (!hit) return;
+    const v = parseEdit(hit.rest, el.value);
+    if (v === undefined) { el.classList.add('bad'); el.setAttribute('aria-invalid', 'true'); return false; }
+    el.classList.remove('bad'); el.removeAttribute('aria-invalid');
+    if (hit.rest[2] === 'skills') { hit.s.draft.heroes[hit.rest[1]].skills[+hit.rest[3]] = v; return true; }
+    const f = fieldAt(hit.s.draft, hit.rest);
+    f.value = v; f.confirmed = v != null; hit.s.result = '';
+    return true;
+  }
+  function onChange(key, e) {
+    const el = e.target, d = el.dataset;
+    if (d.ocrField) {
+      if (!edit(key, el)) return;
+      redraw(key); return;
+    }
+    if (d.ocrConfirm) { const hit = locate(key, d.ocrConfirm); if (hit) { fieldAt(hit.s.draft, hit.rest).confirmed = el.checked; redraw(key); } }
+    if (d.ocrPart) { const hit = locate(key, d.ocrPart); if (hit) hit.s.parts[hit.rest[0]] = el.checked; }
+    if (d.ocrDest) { const hit = locate(key, d.ocrDest); if (hit) { hit.s.dest = el.value; hit.s.result = ''; redraw(key); } }
+  }
+  // Redraws without losing keyboard focus (the change event fires before focus moves on).
+  function redraw(key) {
+    setTimeout(() => {
+      const el = mounted[key], a = document.activeElement;
+      const sel = el?.contains(a) && ['ocrField', 'ocrConfirm', 'ocrPart', 'ocrDest', 'ocrApply'].filter(k => a.dataset[k]).map(k => `[data-${k.replace(/[A-Z]/g, c => `-${c.toLowerCase()}`)}="${a.dataset[k]}"]`)[0];
+      draw(key);
+      if (sel) mounted[key]?.querySelector(sel)?.focus();
+    });
+  }
+  function onClick(key, e) {
+    const b = e.target.closest('[data-ocr-apply]');
+    if (!b) return;
+    const s = locate(key, b.dataset.ocrApply)?.s;
+    if (!s) return;
+    const dest = getDestinations().find(d => d.id === s.dest);
+    if (!dest) { s.dest = ''; s.result = 'That destination no longer exists. Choose another one.'; draw(key); return; }
+    if (mounted[key].querySelector(`[data-ocr-field^="${b.dataset.ocrApply}."].bad`)) { s.result = 'Fix the values outlined in red first.'; mounted[key].querySelector('[aria-invalid]')?.focus(); return; }
+    const parts = { ...s.parts };
+    if (!resolveLevel) parts.level = false;
+    const patch = buildPatch(s.draft, parts, getHeroes());
+    if (!Object.keys(patch).length) { s.result = 'Nothing to apply. Tick at least one part, and fill in or confirm its values.'; draw(key); return; }
+    const { applied, skipped } = onApply(dest.id, patch) || { applied: [], skipped: [] };
+    const to = dest.label;
+    s.result = [applied.length ? `Applied to ${to}: ${applied.join(', ')}.` : `Nothing was changed in ${to}.`, skipped.length ? `Not applied or needs checking: ${skipped.join('; ')}.` : ''].filter(Boolean).join(' ');
+    draw(key);
+  }
+
+  function mount(key, el) {
+    for (const old of [mounted[key], el]) if (old) { listeners.get(old)?.abort(); listeners.delete(old); }
+    mounted[key] = el;
+    const ctl = new AbortController();
+    listeners.set(el, ctl);
+    el.addEventListener('change', (e) => onChange(key, e), { signal: ctl.signal });
+    el.addEventListener('click', (e) => onClick(key, e), { signal: ctl.signal });
+    draw(key);
+  }
+
+  function dispose(key) {
+    for (const it of jobs[key]?.items || []) URL.revokeObjectURL(it.url);
+    if (mounted[key]) listeners.get(mounted[key])?.abort();
+    delete jobs[key]; delete mounted[key]; // a running job sees this and stops
+  }
+
+  async function start(key, fileList, crop = 'full') {
+    const files = [...fileList];
+    if (!files.length) return;
+    for (const it of jobs[key]?.items || []) URL.revokeObjectURL(it.url);
+    const job = { running: true, at: 0, progress: 0, items: files.map(f => ({ url: URL.createObjectURL(f) })) };
+    jobs[key] = job;
+    const live = () => { if (jobs[key] !== job) throw new Stale(); };
+    draw(key);
+    try {
+      await withWorker(async (ocr) => {
+        live();
+        for (let i = 0; i < files.length; i++) {
+          job.at = i; job.progress = 0; draw(key);
+          try {
+            const r = await readFile(files[i], {
+              crop, heroes: getHeroes(),
+              // A replaced job stops at its next OCR call, so it can't overwrite newer results.
+              ocr: (...a) => { live(); return ocr(...a); },
+              onProgress: (p) => { if (jobs[key] === job) { job.progress = p; const bar = mounted[key]?.querySelector('.progress > div'); if (bar) bar.style.width = `${progressOf(job)}%`; } },
+            });
+            live();
+            Object.assign(job.items[i], {
+              found: r.found, warnings: r.warnings,
+              sides: Object.fromEntries(Object.entries(r.sides).map(([name, s]) => [name, { draft: makeDraft(s), dest: '', result: '', parts: { stats: true, troops: true, level: false, heroes: true } }])),
+            });
+          } catch (e) {
+            if (e instanceof Stale) throw e;
+            job.items[i].error = `Couldn't read this screenshot: ${e?.message || e}`;
+          }
+          draw(key);
+        }
+      });
+    } catch (e) {
+      if (jobs[key] === job && !(e instanceof Stale)) for (const it of job.items) if (!it.sides) it.error ||= `Couldn't start the reader: ${e?.message || e}`;
+    }
+    if (jobs[key] === job) { job.running = false; draw(key); }
+  }
+
+  return { start, mount, dispose };
+}

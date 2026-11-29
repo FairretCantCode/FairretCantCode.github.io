@@ -53,7 +53,7 @@ export function renderSide(key) {
   <div class="grid">
     <div class="card">
       <h2>${esc(sideLabel(key))}: battle report / scout</h2>
-      <p class="muted small">Upload screenshots of the stat-bonus page. Text is read on your device (Tesseract OCR) and only fills the boxes below, so check and fix anything it misreads.</p>
+      <p class="muted small">Upload battle-report screenshots: the page with troops and Stat Bonuses, and/or the Hero Comparison page. They're read on your device. Nothing changes until you check the values and press Apply.</p>
       <div data-ocr-mount="${ref.mode}:${ref.sideId}"></div>
     </div>
 

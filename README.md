@@ -50,9 +50,9 @@ can open another copy.
 The **Database** tab is the same on both pages: formula, troop stats, op codes, heroes, gear and
 charms.
 
-- **Setup tabs:** upload, drop or paste a battle report or scout screenshot. Tesseract.js reads it
-  in the browser, and you choose which side the values go to. A report can't tell which side is
-  attacking, so a side's role never changes. Then set the leader trio and the joiners. The 4
+- **Setup tabs:** upload, drop or paste battle-report screenshots. They're read in the browser. You
+  check the values, choose which side they go to, and press Apply (see "Reading screenshots"). A
+  report can't tell which side is attacking, so a side's role never changes. Then set the leader trio and the joiners. The 4
   counted joiners (highest first-skill level, ties broken by join order) are highlighted.
 - **Copy from another setup** copies into the setup you're editing, from this page or from what the
   other page last saved. It copies the account stats (default tiers, bonuses, hero stats, gear,
@@ -236,7 +236,9 @@ own key:
 **Export** saves both jobs and the custom heroes in one file. It uses this page as it is now, even
 if it isn't saved yet, and reads the rest from storage. Another window's unsaved changes aren't
 included. Any saved data this version can't read is added as raw text. The app doesn't import that
-part.
+part. You choose the filename. In desktop Chrome, Edge and similar browsers the system Save window
+opens, so you also choose the folder. Other browsers don't let websites choose a folder, so their
+download settings decide where the file goes (`js/save-file.js`).
 
 **Import** checks the whole file, shows what's in it, and lets you choose Rally, Garrison and
 custom heroes. The other page's job is never ticked for you. A job is replaced completely. Custom
@@ -363,7 +365,8 @@ Each legendary leader has a **Widget level** (0 = not owned, up to 10).
 - **Report totals may already include an active widget skill.** Absy's report importer divides it
   out of the totals, but kingshotsim says hero skills never show in reports. By default the app
   counts the skill in both modes. If your totals include it, tick "My report totals already include
-  the widget skill" so it isn't counted twice (`side.widgetInReport`).
+  the widget skill" so it isn't counted twice (`side.widgetInReport`). **This is unconfirmed.** A
+  warning shows next to the box whenever it could change a side's result.
 - Kingshotsim presets already include widgets, so levels are ignored with one. Epic and rare leaders
   and joiners never use widgets.
 - **Older saves** start at level 0. Account-only saves always used the level-10 stats, so those are
@@ -402,6 +405,82 @@ hero dropdown and in both joiner pools. Searches also never try them. Epic, rare
 heroes are always shown. A kingshotsim preset isn't offered when one of its leaders is above the
 limit, and every search only uses joiners within it. If a hero you already picked is above the limit, it stays selected and is
 labelled "(Gen N: above server gen)", so nothing changes behind your back.
+
+## Reading screenshots
+Images are read on your device and never uploaded. The reader needs an internet connection the
+first time, to download Tesseract.js and its English data.
+
+**What it reads**
+- The *Stat Bonuses* table, the troop counts, the decimal level under each troop icon, and the
+  TrueGold badge.
+- *Hero Comparison*: class badge, hero, hero level, stars, widget level, gear +N and mastery.
+
+**How it works**
+- `js/ocr-layout.js` finds each section by its shapes, with no fixed pixel positions.
+- `js/ocr-cells.js` reads each value separately, several times with different processing. A value
+  is accepted only when the reads agree **and** match the digits and decimal point counted in the
+  pixels. Every digit is also compared with the same digit elsewhere in the screenshot.
+- Anything else is flagged or left blank. Flagged values aren't applied until you tick "right" or
+  type over them, and blanks never overwrite existing values.
+- Stats go by the row's **label**. If the label and the row order disagree, the row is flagged.
+  Stats are shown as Attack, Defense, Lethality, Health, and types as Infantry, Cavalry, Archer.
+- Heroes go by their **class badge**, because the game lists infantry, *archer*, cavalry.
+- Unknown layouts use the old text reader, and every value it finds needs confirming. "Left side
+  only" and "right side only" read the whole image and keep one side.
+- Each screenshot keeps its own results, because they can be from different battles. You choose
+  where each side goes, since the game's left side isn't always the attacker. Stats, counts,
+  levels and heroes can be applied separately.
+
+**Troop levels and TrueGold:** a level such as 8.4 is shown as an average, not a troop tier
+(`T10.1`–`T10.5` are something else). "No badge", "badge not readable" and "badge number" are kept
+apart. Levels aren't ticked by default. Applying one sets that type's default tier to the average
+and clears its per-player tiers, which would otherwise override it. A type whose badge is unknown
+isn't applied. Changes go through `changeSide()` in `js/state.js`.
+
+**Assumed skill levels:** screenshots don't show Expedition skill levels. `js/skill-rule.js` only
+assumes what Kingshot guides say: a hero with **4 or more stars can have skill level 5** (3 skills
+for legendary heroes, 2 for epic). Below 4★ no Kingshot source gives the limit, so nothing is
+assumed. The same goes when the hero or stars are unknown, or the hero is rare. This is a maximum,
+not what the player has. It's always labelled "assumed" and can be edited. Sources and confidence
+are in the file.
+
+**No double counting:** report bonuses already include hero stats and gear, so applying stats also
+switches that side to "battle-report totals". Gear levels are never turned into stats.
+
+**Hero matching** (`js/hero-match.js`): compares the uncovered middle of the portrait with a 12×6
+grid of average colours for each hero of that class. No artwork is stored. A hero is preselected
+only with a score of at least 0.80 and a 0.12 lead over the next one. Otherwise it shows
+"Unknown: pick a hero" with the closest three. Heroes missing from `HERO_DB`, new hero skins and new
+portrait art can't be recognized. Wrong heroes scored up to 0.78 in tests, close to the 0.80 limit,
+so check the hero name.
+
+**Limits**
+- Only three real screenshots were available (one phone size, English, positive bonuses).
+- Text over artwork that is less than about 9 px high is always flagged, so full-size screenshots
+  work best. Very small or heavily compressed images mostly come out flagged or blank.
+- Darkened or filtered images can hide the white portrait frames, so no heroes are found.
+- If a side shows fewer than three troop types, its troops are left out, because there are no type
+  labels to go by.
+- Gear and widgets are tested with orange tiles only. A hero without a widget, or with other gear
+  colours, may be flagged or left blank.
+- Negative bonuses are always flagged.
+
+**Private end-to-end tests:** the real screenshots contain player names, so they stay in the
+git-ignored `test_human/ocr/` folder along with `truth.json`. The runner prints only numbers. In a
+directory outside the repo, run `npm i --save-exact tesseract.js@5.1.1 sharp@0.34.4`, then:
+
+```
+OCR_NODE_MODULES=<that directory>/node_modules \
+KINGSHOT_OCR_FIXTURES=./test_human/ocr \
+node test/ocr-fixtures.mjs --variants --holdout --holdout2 --holdout3 --synthetic -v
+```
+
+It exits with 0 if everything passed and 1 if anything failed, including any wrong value that was
+accepted. **77 means it was skipped** and nothing was tested, so it isn't a pass.
+`--synthetic` also works without the private screenshots, and says so.
+`scripts/eval_heroes.mjs` tests hero matching on public portraits only. Use
+`scripts/build_hero_refs.mjs` and `scripts/build_badge_refs.mjs` to rebuild the comparison data
+after adding a hero. Each script explains its setup at the top.
 
 ## Troop entry & availability
 - **⇄ Entry** swaps each troop table between *troop counts* and *ratio % + march size*. The

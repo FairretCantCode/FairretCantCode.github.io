@@ -20,10 +20,11 @@ const V1 = JSON.stringify({
   search: { ...rallyPart.search, step: 25, pool: { [EVIL]: { count: 2, level: 5 }, 'A.B': { count: 1, level: 5 }, Saul: { count: 2, level: 5 }, Chenko: { count: 2, level: 5 } } },
 });
 
-// Tesseract stub: the test decides when each screenshot finishes.
+// The test decides when each screenshot finishes, and what's in it: ocr.shift()(report(...)).
 const ocr = [];
-globalThis.createImageBitmap = async () => ({ width: 10, height: 10 });
-const withOcr = page => { page.window.Tesseract = { recognize: () => new Promise(res => ocr.push(text => res({ data: { text } }))) }; return page; };
+globalThis.__readFile = () => new Promise(res => ocr.push(res));
+const ok = value => ({ value, status: 'ok', confidence: 95 });
+const report = left => ({ found: { stats: true, troops: !!left.troops, heroes: !!left.heroes }, warnings: [], sides: { left, right: {} } });
 const errors = [];
 console.error = e => errors.push(e);
 const clean = (page, where) => {
@@ -56,8 +57,8 @@ const TABS = {
 
 // ---------- every tab on both pages ----------
 const storage = sharedStorage({ [V1_KEY]: V1 });
-const R = withOcr(await openPage('rally.html', storage));
-const G = withOcr(await openPage('garrison.html', storage));
+const R = await openPage('rally.html', storage);
+const G = await openPage('garrison.html', storage);
 for (const [page, job] of [[R, 'rally'], [G, 'garrison']]) {
   assert.deepStrictEqual(page.$$('#tabs button').map(b => b.textContent), TABS[job], 'only its own tabs');
   assert.deepStrictEqual([page.S.state.mode, page.window.name, Object.keys(page.S.state).sort()], [job, `kingshot-${job}`, ['customHeroes', job, 'mode'].sort()], 'only its own job is loaded');
@@ -236,17 +237,50 @@ await wait(20);
   await until(() => ocr.length === 1, 'reading');
   G.click('[data-act="editthreat"][data-id="t1"]'); // another rally before it finishes
   const t1Before = JSON.stringify(G.S.job().threats[0]);
-  ocr.shift()('Infantry Attack 401.5% 12.5%\nInfantry 12,345 54,321');
+  ocr.shift()(report({
+    stats: { inf: { atk: ok(401.5), def: { value: 999, status: 'review', confidence: 40, why: 'unclear' } } },
+    troops: { inf: ok(12345) },
+    level: { inf: ok(8.4), cav: ok(10), arc: ok(7.4) },
+    tg: { inf: { state: 'absent' }, cav: { ...ok(2), state: 'badge' }, arc: { state: 'unknown' } },
+    heroes: {
+      inf: { hero: ok('Helga'), stars: ok(5), level: ok(78), widget: ok(8) },
+      arc: { hero: { value: null, status: 'missing', why: EVIL, candidates: [{ name: EVIL, score: 0.5 }] }, stars: ok(5) },
+    },
+  }));
   await wait(30);
-  assert.ok(!G.$('#tab-enemy').textContent.includes('Read from report'), 'the result isn\'t shown for another rally');
+  const APPLY = '[data-ocr-apply="0.left"]';
+  assert.ok(!G.$(APPLY), 'the result isn\'t shown for another rally');
   G.click('[data-act="editthreat"][data-id="t2"]');
-  assert.match(G.$('#tab-enemy').textContent, /Read from report/);
-  const buttons = G.$$('[data-act="applyocr"][data-side="0"]').map(b => b.dataset.to);
-  assert.deepStrictEqual(buttons, ['garrison:t2', 'garrison:mine', 'garrison:t1'], 'where the upload started comes first, and only this page\'s sides');
-  G.click('[data-act="applyocr"][data-side="0"][data-to="garrison:t2"]');
+  assert.ok(G.$(APPLY).disabled, 'no destination is chosen for the user');
+  assert.deepStrictEqual(G.$('[data-ocr-dest="0.left"]').querySelectorAll('option').map(o => o.getAttribute('value')), ['', 'garrison:mine', 'garrison:t1', 'garrison:t2'], 'only this page\'s sides');
+  assert.deepStrictEqual(G.$('.ocr-side').querySelectorAll('th').slice(1, 5).map(x => x.textContent), ['Attack %', 'Defense %', 'Lethality %', 'Health %'], 'in-game order');
+  assert.match(G.$('.ocr-side').textContent, /assumed/);
   const side = () => G.S.job().threats.find(t => t.id === 't2').side;
+  Object.assign(side(), { statMode: 'build', leaderPreset: 'offense', widgetInReport: true, leaderTiers: { inf: 'T9', arc: 'T9' }, extra: { keep: 1 } });
+  const old = { def: side().stats.inf.def, tier: side().tiers.arc, hero: side().leaders.arc.hero };
+  G.set('[data-ocr-part="0.left.level"]', true);
+  G.set('[data-ocr-dest="0.left"]', 'garrison:t2');
+  await wait(5);
+  G.click(APPLY);
   assert.deepStrictEqual([side().stats.inf.atk, side().leaderTroops.inf, side().role], [401.5, 12345, 'rally']);
+  assert.strictEqual(side().stats.inf.def, old.def, 'a doubtful value isn\'t applied until it\'s confirmed');
+  assert.deepStrictEqual([side().tiers.inf, side().tiers.cav], ['L8.4', 'L10-TG2'], 'an average level isn\'t a T10.x tier');
+  assert.deepStrictEqual([side().tiers.arc, side().leaderTiers], [old.tier, { arc: 'T9' }], 'an unknown badge changes nothing, and applied types lose their row tiers');
+  assert.deepStrictEqual([side().leaders.inf.hero, side().leaders.inf.widget, side().leaders.inf.lv], ['Helga', 8, [5, 5, 5]]);
+  assert.strictEqual(side().leaders.arc.hero, old.hero, 'an unknown hero changes nothing');
+  assert.deepStrictEqual([side().statMode, side().leaderPreset, side().widgetInReport, side().extra], ['report', 'none', true, { keep: 1 }]);
+  assert.match(G.$('#tab-enemy').textContent, /Applied to [\s\S]*Not applied or needs checking: Archer level/);
   assert.strictEqual(JSON.stringify(G.S.job().threats[0]), t1Before);
+  // changeSide works on a copy: an error changes nothing, the role can't change, and stale work or
+  // the other page's sides are refused.
+  const same = JSON.stringify(side());
+  assert.throws(() => G.S.changeSide('garrison', 't2', x => { x.stats.inf.atk = 1; throw new Error('stop'); }), /stop/);
+  assert.strictEqual(G.S.changeSide('garrison', 't2', x => { x.stats.inf.atk = 1; }, { epoch: G.S.epoch - 1 }), null);
+  assert.strictEqual(G.S.changeSide('rally', 'mine', x => { x.stats.inf.atk = 1; }), null);
+  assert.strictEqual(JSON.stringify(side()), same);
+  assert.deepStrictEqual(G.S.changeSide('garrison', 't2', x => { x.role = 'garrison'; return 7; }), { result: 7 });
+  assert.strictEqual(side().role, 'rally');
+  clean(G, 'screenshot review');
 
   // Ratio entry stays in sync, but only for the rows the patch changed.
   Object.assign(side(), { entryMode: 'ratio', leaderRatio: { inf: 1, cav: 1, arc: 1 }, leaderMarch: 3, joiners: [{ player: 'p', hero: '', level: 5, troops: { inf: 0, cav: 0, arc: 0 }, ratio: { inf: 40, cav: 30, arc: 30 }, march: '' }] });
@@ -264,16 +298,16 @@ await wait(20);
   await until(() => ocr.length === 1, 'older');
   fire(G.document.body, 'paste', { clipboardData: { files: [image] } });
   await until(() => ocr.length === 2, 'newer');
-  ocr.pop()('Infantry Attack 222%'); ocr.pop()('Infantry Attack 111%');
+  ocr.pop()(report({ stats: { inf: { atk: ok(222) } } })); ocr.pop()(report({ stats: { inf: { atk: ok(111) } } }));
   await wait(30);
-  assert.ok(G.$('#tab-enemy').textContent.includes('222%') && !G.$('#tab-enemy').textContent.includes('111%'));
+  assert.strictEqual(G.$('[data-ocr-field="0.left.stats.inf.atk"]').value, '222');
   // A result for a removed rally can't be applied to anything.
   fire(G.document.body, 'paste', { clipboardData: { files: [image] } });
   await until(() => ocr.length === 1, 'removed');
   const t2Epoch = G.S.epoch, count = G.S.job().threats.length;
   G.click('[data-act="dupthreat"][data-id="t2"]'); // becomes t3
   G.click('[data-act="rmthreat"][data-id="t2"]');
-  ocr.shift()('Infantry Attack 333%');
+  ocr.shift()(report({ stats: { inf: { atk: ok(333) } } }));
   await wait(30);
   assert.strictEqual(G.S.applySidePatch('garrison', 't2', { stats: { inf: { atk: 333 } } }, { epoch: t2Epoch }), false);
   assert.ok(G.S.job().threats.length === count && !JSON.stringify(G.S.job()).includes('333'));

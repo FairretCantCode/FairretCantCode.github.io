@@ -1,0 +1,15 @@
+/* Screenshot review (js/ocr-ui.js), which loads this file itself. Uses the colours in styles.css. */
+.ocr-file { border-top: 1px solid var(--line); margin-top: 12px; }
+.ocr-thumb { height: 70px; border-radius: 6px; border: 1px solid var(--line); }
+.ocr-side { padding: 10px; margin: 8px 0; }
+.ocr-cell { display: inline-flex; flex-wrap: wrap; gap: 2px 4px; align-items: center; }
+.ocr-cell small { color: var(--ink3); font-size: 10px; }
+.ocr-cell.ok input, .ocr-cell.ok select { border-color: var(--ok); }
+.ocr-cell.review input, .ocr-cell.review select { border-color: var(--warn); border-style: dashed; }
+.ocr-cell.missing input, .ocr-cell.missing select { border-color: var(--bad); border-style: dotted; }
+.ocr-side [aria-invalid='true'] { outline: 1px solid var(--bad); }
+.ocr-side .warn, .ocr-file .warn { color: var(--warn); }
+.ocr-ok { white-space: nowrap; }
+.ocr-hero { border-top: 1px solid var(--line); padding: 8px 0; }
+.ocr-hero select { max-width: 100%; }
+.ocr-apply { margin: 8px 0; }

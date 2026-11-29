@@ -5,6 +5,7 @@ import { JOB } from './job.js';
 import { CASUALTY_PRESETS } from './casualties.js';
 import { ratioToTroops } from './army.js';
 import { parseNum, formatQty } from './numfmt.js';
+import { saveTextFile } from './save-file.js';
 import {
   save, getPath, setPath, job, sideAt, rowPath, SIDE_KEY, enemyKey, exportText,
   dropResults, onReplace, onSidePatched, onSaveStatus, onHeroesChanged,
@@ -183,14 +184,20 @@ $('#opt-tiermode').addEventListener('change', e => {
 });
 $('#opt-fatigue').addEventListener('change', e => { job().fatigue = e.target.checked; settingChanged(job().fatigue ? 'Fatigue on' : 'Fatigue off'); });
 $('#btn-reset').addEventListener('click', askReset);
-// Export (one block, so it can be replaced). `text` has this page's job as it is now, plus the
-// other job and custom heroes read fresh from storage. It's built synchronously. Nothing may be awaited before saving: browsers only open a Save window
-// directly from the click.
-$('#btn-export').addEventListener('click', () => {
+// Export: `text` has this page's job as it is now, plus the other job and custom heroes read
+// fresh from storage. It's built synchronously, and nothing may be awaited before saveTextFile():
+// browsers only open a Save window directly from the click.
+$('#btn-export').addEventListener('click', async e => {
   const text = exportText();
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
-  a.download = 'kingshot-rally.json'; a.click();
+  const btn = e.target.closest('button');
+  btn.disabled = true; // one Save window at a time
+  try {
+    const r = await saveTextFile(text);
+    if (r.status === 'saved') toast(`Saved ${r.name}`);
+    if (r.status === 'downloading') toast(`Download started: ${r.name}`);
+  } catch (err) {
+    toast(`Export failed, nothing was saved: ${err.message}`);
+  } finally { btn.disabled = false; }
 });
 $('#btn-import').addEventListener('change', e => {
   const file = e.target.files[0];

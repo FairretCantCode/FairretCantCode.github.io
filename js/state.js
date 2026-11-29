@@ -287,6 +287,24 @@ export function applySidePatch(mode, sideId, patch, { epoch: startedIn = epoch }
   return true;
 }
 
+// Like applySidePatch, for changes a merge can't express (such as clearing row tiers). `edit` gets
+// a copy of the side and changes it. The same rules apply: the role belongs to the slot, stale
+// work is refused, and if `edit` throws, nothing changes. Returns { result } with what `edit`
+// returned, or null if the side is gone or the data was replaced.
+export function changeSide(mode, sideId, edit, { epoch: startedIn = epoch } = {}) {
+  const key = startedIn === epoch ? sideKey(mode, sideId) : null;
+  if (!key) return null;
+  const before = sideAt(key);
+  const copy = JSON.parse(JSON.stringify(before));
+  const result = edit(copy);
+  const recount = JSON.stringify(copy.leaderTroops) !== JSON.stringify(before.leaderTroops);
+  setSide(key, copy);
+  if (recount) syncRatio(key, [-1]);
+  save();
+  sideListeners.forEach(fn => fn(key));
+  return { result };
+}
+
 // ---------- other windows ----------
 window.addEventListener('storage', e => { if (!browserStorage || !e.storageArea || e.storageArea === browserStorage) checkStorage(); });
 for (const type of ['focus', 'pageshow']) window.addEventListener(type, checkStorage);

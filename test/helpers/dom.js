@@ -17,6 +17,9 @@ registerHooks({
   load(url, ctx, next) {
     const page = /[?&]page=(\w+)/.exec(url)?.[1];
     if (!page) return next(url, ctx);
+    // Image decoding and Tesseract need a browser, so the test decides what each screenshot
+    // contains (globalThis.__readFile). The review screen and everything after it are real.
+    if (/\/js\/ocr\.js\?/.test(url)) return { format: 'module', shortCircuit: true, source: 'export const withWorker = fn => fn(async () => {}); export const readFile = (file, o) => globalThis.__readFile(file, o);' };
     const source = fs.readFileSync(new URL(url), 'utf8');
     return { format: 'module', shortCircuit: true, source: `const { document, window, confirm, fetch } = globalThis.__pages.${page};\n${source}` };
   },
@@ -55,6 +58,7 @@ export class Element {
   get hidden() { return this.attrs.has('hidden'); }
   set hidden(v) { if (v) this.attrs.set('hidden', ''); else this.attrs.delete('hidden'); }
   get disabled() { return this.attrs.has('disabled'); }
+  set disabled(v) { if (v) this.attrs.set('disabled', ''); else this.attrs.delete('disabled'); }
   get checked() { return this._checked ?? this.attrs.has('checked'); }
   set checked(v) { this._checked = !!v; }
   get value() {
@@ -79,7 +83,11 @@ export class Element {
   *walk() { for (const c of this.childNodes) if (c instanceof Element) { yield c; yield* c.walk(); } }
   querySelectorAll(sel) { return [...this.walk()].filter(e => e.matches(sel)); }
   querySelector(sel) { for (const e of this.walk()) if (e.matches(sel)) return e; return null; }
-  addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); }
+  contains(n) { for (; n; n = n.parentNode) if (n === this) return true; return false; }
+  addEventListener(type, fn, { signal } = {}) {
+    (this.listeners[type] ||= []).push(fn);
+    signal?.addEventListener('abort', () => { this.listeners[type] = this.listeners[type].filter(f => f !== fn); });
+  }
 }
 
 function serialize(n) {
@@ -187,7 +195,7 @@ export async function openPage(file, storage, { locks, start = true } = {}) {
     import: f => import(`../../js/${f}?page=${id}`),
   };
   page.document = root.doc = {
-    root, listeners: {}, activeElement: null,
+    root, listeners: {}, activeElement: null, styleSheets: [],
     get body() { return root.querySelector('body'); },
     get head() { return root.querySelector('head'); },
     createElement: t => (t === 'canvas' ? { getContext: () => ({ drawImage() {} }) } : new Element(t)),
