@@ -64,3 +64,5 @@ export const LEADER_PRESETS = {
 export const MAX_SKILL_LEVEL = 5;
 export const MAX_COUNTED_JOINERS = 4;
 export const TERRITORY_BONUS = 10; // % Attack and Defense, B = A×(1+S)+S
+export const STAT_KEYS = ['atk', 'def', 'let', 'hp'];
+export const STAT_NAMES = { atk: 'Attack', def: 'Defense', let: 'Lethality', hp: 'Health' };
