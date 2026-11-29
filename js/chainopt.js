@@ -21,6 +21,7 @@ import { feasibleSplit, allocate, mixFromAlloc } from './army.js';
 import { addReinforcements, chainCap, troopNums } from './chain.js';
 import { compareKeys, rallyChainKey, rallyKey } from './objectives.js';
 import { fightSide } from './roles.js';
+import { presetFitsRole, presetWarning } from './presets.js';
 
 const total = n => n.inf + n.cav + n.arc;
 const keyOf = s => rallyChainKey({ won: s.won, left: total(s.d), lostA: s.lostA });
@@ -37,6 +38,9 @@ export async function optimizeChain({
   defender, templates, heroes, pool, shared = true, step = 20, opts = {},
   beam = 6, perState = 4, topCombos = 24, onProgress, shouldStop,
 }) {
+  // A garrison-only preset would be overstated in a rally, so it's never ranked.
+  const bad = templates.find(T => !presetFitsRole(T.side.leaderPreset, 'rally'));
+  if (bad) throw new Error(`${bad.name}: ${presetWarning(bad.side, 'rally')}`);
   const D0 = prepareSide(fightSide(defender, 'garrison'), heroes);
   const cap = chainCap(defender);
   const allSets = joinerSets(pool, heroes);

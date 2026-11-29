@@ -11,6 +11,7 @@ import { TYPES } from './db.js';
 import { HERO_DB } from './heroes-data.js';
 import { DEFAULT_CASUALTY } from './casualties.js';
 import { clone } from './roles.js';
+import { upgradeSide } from './side-upgrade.js';
 
 export const STATE_VERSION = 2;
 export const MODES = ['rally', 'garrison'];
@@ -18,14 +19,17 @@ const isObj = v => v != null && typeof v === 'object' && !Array.isArray(v);
 
 // ---------- defaults ----------
 const stat = (atk, let_, def, hp) => ({ atk, let: let_, def, hp });
+const newLeader = hero => ({ hero, lv: [5, 5, 5], widget: 0 });
 export const newSide = (name, troops, pct, role) => ({
   name,
-  role,
+  role, // 'rally' (attacking) or 'garrison' (defending)
   tiers: { inf: 'T10', cav: 'T10', arc: 'T10' },
   stats: { inf: stat(...pct), cav: stat(...pct), arc: stat(...pct) },
   territory: false,
   leaderPreset: 'none',
-  leaders: { inf: { hero: '', lv: [5, 5, 5] }, cav: { hero: '', lv: [5, 5, 5] }, arc: { hero: '', lv: [5, 5, 5] } },
+  leaders: { inf: newLeader(''), cav: newLeader(''), arc: newLeader('') },
+  tgSkills: true,
+  widgetInReport: false,
   leaderOps: {},
   statMode: 'report',
   heroOver: {},
@@ -36,7 +40,7 @@ export const newSide = (name, troops, pct, role) => ({
   joiners: [],
 });
 function withLeaders(side, inf, cav, arc) {
-  side.leaders = { inf: { hero: inf, lv: [5, 5, 5] }, cav: { hero: cav, lv: [5, 5, 5] }, arc: { hero: arc, lv: [5, 5, 5] } };
+  side.leaders = { inf: newLeader(inf), cav: newLeader(cav), arc: newLeader(arc) };
   return side;
 }
 function defaultPool() {
@@ -55,6 +59,9 @@ const defaultSearch = () => ({
 });
 const defaultRallySide = name => withLeaders(newSide(name, { inf: 40000, cav: 40000, arc: 40000 }, [290, 250, 260, 250], 'rally'), 'Amadeus', 'Petra', 'Marlin');
 const defaultGarrisonSide = name => withLeaders(newSide(name, { inf: 30000, cav: 25000, arc: 25000 }, [250, 250, 250, 250], 'garrison'), 'Eric', 'Hilde', 'Jaeger');
+// Fills gaps in waves and extra rallies. It has no heroes, so a save with missing leaders
+// doesn't gain skills it never had.
+const blankRally = name => newSide(name, { inf: 0, cav: 0, arc: 0 }, [0, 0, 0, 0], 'rally');
 const defaultCasualty = () => ({ ...DEFAULT_CASUALTY });
 const defaultCalib = () => ({ dead: '', severe: '', light: '' });
 
@@ -89,17 +96,18 @@ export const defaultState = () => ({
 });
 
 // ---------- normalizing (fills gaps, keeps everything else, unknown fields included) ----------
-// Works on already-cloned data. `role` comes from the slot the side sits in.
+// Works on already-cloned data. `role` comes from the slot the side sits in. Fields that mark a
+// side as new (widget levels) are never filled in here: upgradeSide needs to see them missing to
+// convert an old side, and only does so once.
 export function normalizeSide(s, d, role) {
   s = isObj(s) ? s : clone(d);
-  s.role = role;
   s.tiers = { ...d.tiers, ...(isObj(s.tiers) ? s.tiers : {}) };
   s.stats = isObj(s.stats) ? s.stats : {};
   for (const t of TYPES) s.stats[t] = { ...stat(0, 0, 0, 0), ...(isObj(s.stats[t]) ? s.stats[t] : {}) };
   s.leaderPreset ??= 'none'; s.leaderOps ??= {}; s.territory ??= false;
-  s.leaders ??= clone(d.leaders);
+  if (!isObj(s.leaders)) s.leaders = clone(d.leaders);
   for (const t of TYPES) {
-    s.leaders[t] ??= { hero: '', lv: [5, 5, 5] };
+    if (!isObj(s.leaders[t])) s.leaders[t] = newLeader('');
     s.leaders[t].lv ??= [5, 5, 5];
   }
   s.statMode ??= 'report'; s.heroOver ??= {}; s.heroGear ??= { inf: {}, cav: {}, arc: {} };
@@ -107,11 +115,11 @@ export function normalizeSide(s, d, role) {
   s.leaderTroops ??= { inf: 0, cav: 0, arc: 0 };
   s.joiners = Array.isArray(s.joiners) ? s.joiners.filter(isObj) : [];
   for (const j of s.joiners) j.troops ??= { inf: 0, cav: 0, arc: 0 };
-  return s;
+  return upgradeSide(s, role);
 }
 function normalizeWave(w, i) {
   w.name ??= `Wave ${i + 1}`;
-  w.side = normalizeSide(w.side, defaultRallySide(w.name), 'rally'); // every wave attacks, in both jobs
+  w.side = normalizeSide(w.side, blankRally(w.name), 'rally'); // every wave attacks, in both jobs
   w.troops ??= { inf: 0, cav: 0, arc: 0 };
   w.reinforceTroops ??= { inf: '', cav: '', arc: '' };
   return w;
@@ -131,12 +139,16 @@ function normalizeJob(job, d) {
   return job;
 }
 
+const usableHero = c => isObj(c) && TYPES.includes(c.cls) && Array.isArray(c.skills) && c.skills.length > 0 && c.skills.every(sk =>
+  isObj(sk) && Array.isArray(sk.ops) && [null, undefined].concat(sk.chance).flat().every(v => v == null || typeof v === 'number')
+  && sk.ops.every(op => Array.isArray(op) && /^\d+(@(inf|cav|arc))?$/.test(String(op[0])) && Array.isArray(op[1]) && op[1].every(v => typeof v === 'number')));
+
 function normalizeV2(s) {
   const d = defaultState();
   for (const k of ['customHeroes', 'fatigue', 'maxGen', 'tierMode']) s[k] ??= d[k];
   if (!isObj(s.customHeroes)) s.customHeroes = {};
-  // Very old custom heroes have no skills and can't be used. Set them aside, don't delete them.
-  for (const [h, c] of Object.entries(s.customHeroes)) if (!Array.isArray(c?.skills)) {
+  // Custom heroes the engine can't use (very old or damaged) are set aside, not deleted.
+  for (const [h, c] of Object.entries(s.customHeroes)) if (!usableHero(c)) {
     s.unusedCustomHeroes = { ...(s.unusedCustomHeroes || {}), [h]: c };
     delete s.customHeroes[h];
   }
@@ -159,7 +171,7 @@ function normalizeV2(s) {
     if (!/^t\d+$/.test(String(t.id ?? '')) || used.has(t.id)) t.id = `t${next++}`;
     used.add(t.id);
     t.name ??= `Rally ${i + 1}`; t.on ??= true; t.weight ??= '';
-    t.side = normalizeSide(t.side, defaultRallySide(t.name), 'rally');
+    t.side = normalizeSide(t.side, blankRally(t.name), 'rally');
   });
   G.nextThreatId = next;
   for (const [o, k] of [[G, 'active'], [G, 'simThreat'], [G.search, 'single']]) if (!used.has(o[k])) o[k] = G.threats[0].id;

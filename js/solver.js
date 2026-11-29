@@ -21,6 +21,7 @@ import { getHero, isNoop } from './heroes-data.js';
 import { compareKeys, smallestPassing } from './objectives.js';
 import { rallyScenario } from './scenarios.js';
 import { fightSide } from './roles.js';
+import { trioAllowed } from './presets.js';
 
 const sum = n => n.inf + n.cav + n.arc;
 
@@ -242,17 +243,20 @@ export const DEFAULT_SEED = 20240901;
 
 // side         the side to optimize (its role comes from the scenario)
 // scenario     from scenarios.js
-// presets      leader trios to try: 'current' or LEADER_PRESETS keys
+// presets      leader trios to try: 'current' or LEADER_PRESETS keys. Presets that don't fit the
+//              role are never ranked (also when 'current' is one) and are returned in `excluded`.
 // pool         [{ hero, count, level }]
 // capacity, step, limits, rows, splitOk(n)   troop splits (see candidateSplits)
 // setOk(names, set)     extra check on a joiner set (e.g. one hero per player)
 // mixForSplit(n)        tier mix when the players send split n (null = the side's current mix)
 // mcRuns, seed, shortlist   Monte Carlo re-ranking (mcRuns 0 = expected mode only)
 export async function searchSide({
-  side, scenario, heroes, pool, capacity, step, limits, rows, presets, splitOk, setOk, mixForSplit,
+  side, scenario, heroes, pool, capacity, step, limits, rows, presets: asked, splitOk, setOk, mixForSplit,
   onProgress, shouldStop, topN = 30, keep = 25, maxKeep = 90, mcRuns = 200, seed = DEFAULT_SEED, shortlist = 12,
 }) {
   const role = scenario.role;
+  const excluded = asked.filter(p => !trioAllowed(p, side, role));
+  const presets = [...new Map(asked.filter(p => !excluded.includes(p)).map(p => [presetOf(side, p), p])).values()];
   let lastYield = performance.now();
   const pause = async frac => {
     if (performance.now() - lastYield < 40) return;
@@ -264,8 +268,8 @@ export async function searchSide({
 
   const sets = candidateSets(pool, heroes, setOk);
   const splits = candidateSplits({ capacity, step, limits, rows, splitOk });
-  const none = { total: 0, results: [], bestByArch: {}, sets: sets.length, splits: 0, combos: 0, finalists: 0, frontSize: 0, trimmed: false, checked: 0, mcRuns: 0, seed };
-  if (!splits.length) return none;
+  const none = { total: 0, results: [], bestByArch: {}, sets: sets.length, splits: 0, combos: 0, finalists: 0, frontSize: 0, trimmed: false, checked: 0, mcRuns: 0, seed, excluded };
+  if (!splits.length || !presets.length) return none;
   await pause(0);
 
   // ---- 1. screen ----
@@ -342,7 +346,7 @@ export async function searchSide({
   return {
     total, results: results.slice(0, finalCount), bestByArch, sets: sets.length, combos: distinct,
     groups: groups.length, finalists: kept.length, frontSize, trimmed, splits: splits.length,
-    checked: checked.length, mcRuns, seed,
+    checked: checked.length, mcRuns, seed, excluded,
   };
 }
 

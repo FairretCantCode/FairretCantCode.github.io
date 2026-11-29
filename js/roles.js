@@ -13,7 +13,8 @@ export function fightSide(side, role) {
 
 // Account-level fields: they describe the leader's account, not this march.
 // Leader heroes, troops, joiners, capacity, territory and role stay with the destination.
-export const ACCOUNT_FIELDS = ['tiers', 'stats', 'statMode', 'heroOver', 'heroGear', 'passives'];
+// widgetInReport describes the report totals in `stats`, so it goes with them.
+export const ACCOUNT_FIELDS = ['tiers', 'stats', 'statMode', 'heroOver', 'heroGear', 'passives', 'tgSkills', 'widgetInReport'];
 
 export function copyAccount(from, to) {
   const out = clone(to);
