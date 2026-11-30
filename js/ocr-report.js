@@ -148,6 +148,20 @@ async function readBadge(ocr, img, t, region) {
   return { ...cell, state: cell.status === 'ok' ? 'badge' : 'unread' };
 }
 
+// Hero levels are white, or yellow when the level comes from the Drill Camp. Yellow is only tried
+// when the white read isn't clear and there's enough yellow in the cell. It has to pass the same
+// checks, and two different values are always flagged.
+export function pickLevel(white, yellow, textH) {
+  if (white.status === 'ok' || yellow?.value == null) return white;
+  if (white.value != null && white.value !== yellow.value) return flag(yellow.status === 'ok' ? yellow : white, 'the white and yellow reads disagree');
+  return textH < MIN_YELLOW_TEXT ? flag(yellow, 'the text is too small to read safely') : yellow;
+}
+async function readHeroLevel(ocr, cell, textH) {
+  const white = await readCell(ocr, cell, { kind: 'lv', textH, colour: 'white', alt: 'core' });
+  if (white.status === 'ok' || !cell || masteryInk(cell) < 0.05) return white;
+  return pickLevel(white, await readCell(ocr, cell, { kind: 'lv', textH, colour: 'yellow' }), textH);
+}
+
 async function readHeroes(img, ocr, sides, warnings, tiles, heroes, step) {
   const portraits = findPortraits(img);
   if (!portraits.length) return false;
@@ -158,7 +172,7 @@ async function readHeroes(img, ocr, sides, warnings, tiles, heroes, step) {
     const side = gearBox.side || (p.x + p.size / 2 < img.width / 2 ? 'left' : 'right');
     if (!badge.cls) { warnings.push(`A hero on the ${side} side was left out because its class badge couldn't be recognized.`); continue; }
     const inner = portraitInner(img, p);
-    const level = await readCell(ocr, heroLevelCell(img, p), { kind: 'lv', textH: 0.145 * p.size, colour: 'white', alt: 'core' });
+    const level = await readHeroLevel(ocr, heroLevelCell(img, p), 0.145 * p.size);
     const st = readStars(img, p);
     const widgetSure = gearBox.slots.widget ? looksLikeWidget(img, gearBox.slots.widget) : false;
     const gear = {};
@@ -203,11 +217,13 @@ const emptySide = () => ({
   stats: Object.fromEntries(TYPES.map(t => [t, {}])), troops: {}, level: {}, tg: {}, heroes: {},
 });
 
-// Gear tiles on a hero page can look like a row of troops. On a hero page without a stats table, a
-// troop row only counts if at least one of its counts or levels was read clearly.
+// Governor gear on a hero page looks like a row of troops, and the gems under it can read as small
+// numbers. On a hero page without a stats table, a troop row only counts with a clear level
+// (always like "8.4"), or three clear counts on one side.
 export function dropFalseTroops(found, sides, warnings) {
   if (!found.troops || !found.heroes || found.stats) return false;
-  const real = SIDES.some(s => TYPES.some(t => sides[s].troops[t]?.status === 'ok' || sides[s].level[t]?.status === 'ok'));
+  const clear = c => c?.status === 'ok' && c.value != null;
+  const real = SIDES.some(s => TYPES.some(t => clear(sides[s].level[t])) || TYPES.every(t => clear(sides[s].troops[t])));
   if (real) return false;
   found.troops = false;
   for (const s of SIDES) Object.assign(sides[s], { troops: {}, level: {}, tg: {} });

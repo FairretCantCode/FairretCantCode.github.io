@@ -206,6 +206,7 @@ export function classifyBadge(img, p, refs) {
 }
 
 export const MIN_STAR_PORTRAIT = 84; // px. Below this a star segment is only a pixel or two wide.
+export const MIN_SUB_PORTRAIT = 100; // px. Below this, compression can hide a single filled segment.
 // Stars: five, six segments each. Finds the best star row, then measures each segment.
 // -> { stars, sub, status, why }. sub (filled sixths of the next star) is null unless it's clear.
 export function readStars(img, p) {
@@ -239,7 +240,7 @@ export function countStars(fill, size = Infinity) {
   if (stars < 5 && !fill[stars].includes(0)) return { stars, sub: null, status: 'review', why: 'the next star may be full', row };
   if (size < MIN_STAR_PORTRAIT) return { stars, sub: null, status: 'review', why: 'the stars are too small to read safely', row };
   const nextUnsure = stars < 5 && fill[stars].includes(0.5);
-  return { stars, sub: stars === 5 ? 0 : nextUnsure ? null : next, status: 'ok', why: '', row };
+  return { stars, sub: stars === 5 ? 0 : nextUnsure || size < MIN_SUB_PORTRAIT ? null : next, status: 'ok', why: '', row };
 }
 
 // Gear tiles next to a portrait. In the report, the left side lists widget, helmet, gloves / chest,

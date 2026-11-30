@@ -47,15 +47,22 @@ function tally(score, group, cell, expected, where) {
   else if (v == null) { s.blank++; s.notes.push(`blank ${where}`); }
   else { s[right ? 'flagRight' : 'flagWrong']++; s.notes.push(`flagged ${where}: ${v} (expected ${expected}): ${cell.why}`); }
 }
-// Hero names aren't in truth.json. These were identified from public art (see the README).
+// Used when truth.json doesn't name the hero. Identified from public art (see the README).
 const HERO_IDS = { inf: 'Helga', arc: 'Saul', cav: 'Jabel' };
 function scoreFile(score, file, truth, r) {
   for (const side of SIDES) {
     const T = truth[side], S = r.sides[side];
     if (Array.isArray(T)) {
+      // A hero page has no stats or troops, so any accepted value there is made up (like a number
+      // read from governor gear).
+      const extra = (group, cell, where) => { if (cell?.status === 'ok' && cell.value != null) { score[group].n++; score[group].WRONG++; score[group].notes.push(`WRONG ${group}: ${file} ${side} ${where}: made-up value ${cell.value}`); } };
+      for (const t of TYPES) {
+        extra('counts', S.troops[t], t); extra('levels', S.level[t], t); extra('badges', S.tg[t], t);
+        for (const k of STAT_KEYS) extra('stats', S.stats[t][k], `${t} ${k}`);
+      }
       for (const h of T) {
         const g = S.heroes[h.cls], w = `${file} ${side} ${h.cls}`;
-        tally(score, 'hero id', g?.hero, HERO_IDS[h.cls], w);
+        tally(score, 'hero id', g?.hero, h.hero ?? HERO_IDS[h.cls], w);
         tally(score, 'hero level', g?.level, h.level, w);
         tally(score, 'stars', g?.stars, h.stars, w);
         if (h.sub != null) tally(score, 'star sixths', g && { value: g.stars.sub, status: g.stars.sub == null ? 'missing' : g.stars.status }, h.sub, w);

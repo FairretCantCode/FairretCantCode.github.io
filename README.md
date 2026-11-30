@@ -444,8 +444,13 @@ first time, to download Tesseract.js and its English data.
 - Stats go by the row's **label**. If the label and the row order disagree, the row is flagged.
   Stats are shown as Attack, Defense, Lethality, Health, and types as Infantry, Cavalry, Archer.
 - Heroes go by their **class badge**, because the game lists infantry, *archer*, cavalry.
-- Gear on a hero page can look like a row of troops. On a hero page without a stats table,
-  `dropFalseTroops` drops that row unless at least one of its counts or levels was read clearly.
+- Governor gear on a hero page looks like a row of troops. On a hero page without a stats table,
+  `dropFalseTroops` drops that row unless it has a clear level or three clear counts on one side.
+- Hero levels are white, or **yellow when the level comes from the Drill Camp**. Yellow is only
+  tried when the white read isn't clear, and has to pass the same checks. If the two reads give
+  different values, the level is flagged. Levels aren't used in calculations.
+- A percentage with a shape wider than it is tall is flagged, because compression can join two
+  digits ("71").
 - Unknown layouts use the old text reader, and every value it finds needs confirming. "Left side
   only" and "right side only" read the whole image and keep one side.
 - **Remove** clears a screenshot and its results, before or after applying. Applied values stay.
@@ -477,7 +482,8 @@ portrait art can't be recognized. Wrong heroes scored up to 0.78 in tests, close
 so check the hero name.
 
 **Limits**
-- Only three real screenshots were available (one phone size, English, positive bonuses).
+- Only seven real screenshots were available (one phone size, English, positive bonuses).
+- Partly filled stars aren't counted on portraits under 100 px. Full stars still are.
 - Text over artwork that is less than about 9 px high is always flagged, so full-size screenshots
   work best. Very small or heavily compressed images mostly come out flagged or blank.
 - Darkened or filtered images can hide the white portrait frames, so no heroes are found.

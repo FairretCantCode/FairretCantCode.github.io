@@ -94,6 +94,9 @@ export function cellShape(line, kind) {
     const digits = [...before, ...after.slice(0, 1)];
     // Everything right of the single decimal digit is the "%".
     const edge = after[0] ? after[0].x1 : dot.x1;
+    // Compression can join two narrow digits ("71") into one shape that isn't wide enough for the
+    // check above. No single digit in a percentage is wider than it is tall.
+    if (digits.some(c => c.w > 1.02 * H)) unsure = true;
     return { unsure, int: before.length, frac: after.length >= 2 ? 1 : null, sign, digits, tail: run.filter(c => c.x0 > edge) };
   }
   if (kind === 'level' || kind === 'lv') {
@@ -105,7 +108,8 @@ export function cellShape(line, kind) {
       return { unsure, int: int.length || null, frac: frac.length, sign, digits: [...int, ...frac], tail: int.length ? run.filter(c => c.x1 <= firstDot.x1) : [] };
     }
     const digits = firstDot ? tall.filter(c => c.cx > firstDot.cx) : [];
-    return { unsure, int: digits.length || null, frac: 0, sign, digits, tail: firstDot ? run.filter(c => c.x1 <= firstDot.x1) : [] };
+    // Artwork behind the dot can leave bits between it and the number, so drop everything before the number.
+    return { unsure, int: digits.length || null, frac: 0, sign, digits, tail: digits.length ? run.filter(c => c.cx < digits[0].x0) : [] };
   }
   return { unsure, int: tall.length + extra, frac: 0, sign, digits: extra ? [] : tall, tail: kind === 'plus' && tall.length ? run.filter(c => c.x1 < tall[0].x0) : [] };
 }

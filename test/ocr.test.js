@@ -6,10 +6,10 @@ import { HERO_DB } from '../js/heroes-data.js';
 import { HERO_REFS } from '../js/hero-refs.js';
 import { BADGE_REFS } from '../js/badge-refs.js';
 import { heroesInDisplayOrder, STAT_KEYS, STAT_NAMES, statRowOrder } from '../js/ocr-order.js';
-import { components, crop, inkMap, resize, toPGM } from '../js/ocr-image.js';
+import { brightInk, components, crop, inkMap, resize, toPGM } from '../js/ocr-image.js';
 import { cellShape, combineReads, crossCheckDigits, parseCell, readCell, shapeAgrees, textLine } from '../js/ocr-cells.js';
 import { countStars, findGear, findStatGrid, findTroopStrips, GEAR_SLOTS } from '../js/ocr-layout.js';
-import { assignStatRows, dropFalseTroops, parseLabel, readReport } from '../js/ocr-report.js';
+import { assignStatRows, dropFalseTroops, parseLabel, pickLevel, readReport } from '../js/ocr-report.js';
 import { GRID, MATCH, matchHero } from '../js/hero-match.js';
 import { assumedSkillLevels } from '../js/skill-rule.js';
 import { applyPatch, buildPatch, heroSkills, issues, makeDraft } from '../js/ocr-patch.js';
@@ -90,10 +90,38 @@ await test('pixel shapes: digit count, decimal point and sign', () => {
   // Touching digits can't be counted, so the shape can't confirm anything.
   const merged = shapeOf([PCT[0], glyph(22, 0, 44, 33), ...PCT.slice(3)], 'pct');
   assert.equal(shapeAgrees(parseCell('+570.6%', 'pct'), merged, 'pct'), 'unknown');
+  // Two joined narrow digits ("71") can be only a little wider than one. "371.8" must not be accepted as "37.8".
+  const joined = shapeOf([PCT[0], glyph(22, 0, 23, 33), glyph(48, 0, 37, 33), ...PCT.slice(4)], 'pct');
+  const r = combineReads(['+37.8%', '+37.8', '+37.8', '+371.8'].map(t => ({ text: t, confidence: 90 })), joined, 'pct');
+  assert.deepEqual([joined.unsure, r.status], [true, 'review']);
   // Troop counts split a wide shape only when it's close to a whole number of digits.
   const count = (w) => shapeOf([glyph(0, 0, 24, 33), glyph(28, 0, 24, 33), glyph(56, 0, 24, 33), glyph(84, 27, 7, 13), glyph(95, 0, w, 33)], 'count');
   assert.deepEqual([count(72).int, count(72).unsure], [6, false]);
   assert.equal(count(60).unsure, true);
+});
+await test('"Lv. 74": bits of artwork between the dot and the number are left out with the "Lv."', () => {
+  const L = glyph(0, 0, 24, 33), v = glyph(30, 12, 20, 21), dot = glyph(54, 27, 6, 6);
+  const bits = [glyph(62, 22, 12, 3), glyph(64, 28, 5, 4)], digits = [glyph(84, 0, 22, 33), glyph(110, 0, 30, 33)];
+  const s = shapeOf([L, v, dot, ...bits, ...digits], 'lv');
+  assert.deepEqual([s.int, s.unsure], [2, false]);
+  assert.deepEqual(s.digits, digits);
+  assert.deepEqual(s.tail, [L, v, dot, ...bits]);
+});
+await test('hero levels: yellow (Drill Camp) is only used when white isn\'t clear, and never hides a conflict', () => {
+  const pick = (...a) => { const r = pickLevel(...a); return [r.value, r.status]; };
+  assert.deepEqual(pick(missing(), ok(74), 16), [74, 'ok']);
+  assert.deepEqual(pick(ok(75), ok(74), 16), [75, 'ok']);
+  assert.deepEqual(pick(review(75), missing(), 16), [75, 'review']);
+  assert.deepEqual(pick(missing(), undefined, 16), [null, 'missing']);
+  assert.deepEqual(pick(review(74), ok(74), 16), [74, 'ok']);
+  assert.deepEqual(pick(review(14), ok(74), 16), [74, 'review']); // they disagree
+  assert.deepEqual(pick(review(14), review(74), 16), [14, 'review']);
+  assert.deepEqual(pick(missing(), review(14), 16), [14, 'review']);
+  assert.deepEqual(pick(missing(), ok(74), 9), [74, 'review']); // too small
+  // The colour of a real Drill Camp level. White filters lose it, and the yellow one doesn't pick up white, blonde hair or orange.
+  const ink = (rgb, colour) => brightInk(image(1, 1, rgb), colour).ink[0];
+  assert.ok(ink([245, 232, 114], 'yellow') > 200 && ink([245, 232, 114], 'white') < 110 && ink([245, 232, 114], 'core') < 110);
+  for (const rgb of [[255, 255, 255], [230, 150, 60], [247, 150, 90]]) assert.ok(ink(rgb, 'yellow') < 110, rgb.join());
 });
 await test('textLine drops specks and picks the run nearest the anchor', () => {
   const run = [glyph(40, 10, 20, 30), glyph(64, 10, 20, 30)], other = [glyph(150, 10, 20, 30)], speck = glyph(2, 2, 2, 2);
@@ -238,6 +266,8 @@ await test('stars: a star is only "not full" if a segment is clearly empty', () 
   assert.deepEqual(get([F, [1, 1, 1, 1, 1, 0.5], E, E, E]), [1, null, 'review']);
   assert.equal(get([F, F, E, F, E])[2], 'missing');
   assert.equal(get([F, F, F, F, F], 60)[2], 'review'); // too small
+  assert.deepEqual(get([F, F, F, E, E], 88), [3, null, 'ok']); // one filled segment could be hidden, so only full stars count
+  assert.deepEqual([get([F, F, F, E, E], 112), get([F, F, F, F, F], 88)], [[3, 0, 'ok'], [5, 0, 'ok']]);
 });
 
 // ---------------- images ----------------
@@ -449,10 +479,19 @@ await test('gear on a hero page is not mistaken for troops, but a real troop row
   assert.equal(found.troops, false);
   assert.deepEqual(warnings, ['Another warning']);
   for (const s of ['left', 'right']) assert.deepEqual([sides[s].troops, sides[s].level, sides[s].tg, sides[s].heroes], [{}, {}, {}, { inf: { hero: 1 } }]);
-  // Kept: a clear count or level on either side, a report page, or a page with no heroes.
+  // One or two clear numbers aren't enough: the gems under governor gear can read as a "5".
+  for (const counts of [{ arc: cell(5, 'ok') }, { inf: cell(1, 'ok'), cav: cell(7, 'ok'), arc: cell(5, 'review') }]) {
+    const f = { stats: false, troops: true, heroes: true }, s = doubtful();
+    Object.assign(s.right.troops, counts);
+    assert.equal(dropFalseTroops(f, s, []), true);
+    assert.deepEqual([f.troops, s.right.troops], [false, {}]);
+  }
+  const three = doubtful();
+  three.left.troops = { inf: cell(12345, 'ok'), cav: cell(2345, 'ok'), arc: cell(345, 'ok') };
+  // Kept: a clear level or three clear counts on one side, a report page, or a page with no heroes.
   const right = { left: doubtful().left, right: make(cell(null, 'missing'), cell(8.4, 'ok')).right };
   for (const [f, s] of [
-    [{ stats: false, troops: true, heroes: true }, make(cell(12345, 'ok'), cell(null, 'missing'))],
+    [{ stats: false, troops: true, heroes: true }, three],
     [{ stats: false, troops: true, heroes: true }, right],
     [{ stats: true, troops: true, heroes: true }, doubtful()],
     [{ stats: false, troops: true, heroes: false }, doubtful()],
