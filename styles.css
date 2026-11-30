@@ -294,9 +294,8 @@ th.num, td.num { font-family: inherit; font-variant-numeric: tabular-nums; }
 @media (max-width: 640px) { .grid { grid-template-columns: minmax(0, 1fr); } }
 
 @media (max-width: 640px) {
-  .brand-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .top { flex-wrap: nowrap; }
-  .top:has(.chips:not(:empty)) { flex-wrap: wrap; }
+  .top { flex-wrap: wrap; row-gap: 8px; }
+  .top h1 { width: 100%; font-size: 15px; } /* the name gets its own row */
   .jobs > * { padding: 8px 14px; }
   .panel > summary { flex-wrap: nowrap; }
   .panel .meta { width: auto; margin-left: auto; text-align: right; }
