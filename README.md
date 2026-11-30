@@ -74,6 +74,26 @@ charms.
   joins a garrison, they replace the leader. The app doesn't check for this, so enter the active
   leader.
 
+## File versions
+GitHub Pages lets browsers reuse files for 10 minutes. Without file versions, an update could mix
+new pages with old cached scripts, and the app wouldn't start. So each script and stylesheet has a
+version based on its contents, such as `js/app.js?v=1a2b3c4d5e`. **After changing any script or
+stylesheet, run this before committing:**
+
+```
+node scripts/version_files.mjs
+```
+
+- It updates the stylesheet and script addresses in the pages, and the import map that gives every
+  script its version. Keep import lines in the code as normal relative paths, without versions.
+- Don't use `import()` or workers. The map and load check only cover normal imports.
+- `test/versions.test.js` fails if a page is out of date. `--check` does the same without changing
+  anything.
+- Browsers can also reuse an old page, which might then load a script from a newer update. If the
+  app doesn't start for any reason, the page shows a message with a **Reload** button that gets a
+  fresh copy of every file. This check is in `rally.html` and `garrison.html`, so it doesn't need
+  the app's scripts.
+
 ## Interface rules
 Keep the pages short: show what's needed now, and keep the rest one click away.
 - **Explanations** go in a `help(topic, text)` "?" button, not in paragraphs. Keep them short, and

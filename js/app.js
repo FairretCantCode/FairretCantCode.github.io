@@ -220,4 +220,7 @@ bindTierPickers(document, { getPath, onChange: tierChanged, onError: r => toast(
 syncHeader();
 renderNotice();
 show(savedTab() || 'enemy');
+// Tells the page's own check (in the HTML) that the app has started.
+document.body.dataset.started = '1';
+$('#load-error').hidden = true;
 loadKingshotPro();

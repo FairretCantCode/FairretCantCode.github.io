@@ -25,7 +25,7 @@ import { availableParts, buildPatch, heroSkills, issues, makeDraft, PARTS, usabl
 import { readFile, withWorker } from './ocr.js';
 import { parseNum } from './numfmt.js';
 
-// Loads this module's own stylesheet, whatever page it's used on.
+// Loads this module's own stylesheet, unless the page already has it (with its file version).
 const CSS_URL = new URL('../ocr.css', import.meta.url).href;
 function loadCSS() {
   if ([...document.styleSheets].some(s => s.href === CSS_URL) || document.querySelector('link[data-ocr-css]')) return;

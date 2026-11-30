@@ -4,7 +4,57 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Rally · FairretCantCode's Kingshot Rally Calculator</title>
-  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="styles.css?v=5ccc4d045a">
+  <link rel="stylesheet" href="ocr.css?v=02cd5a6070" data-ocr-css>
+  <!-- Made by scripts/version_files.mjs. Run it after changing any script or stylesheet. -->
+  <script type="importmap" id="versions">
+  { "imports": {
+    "./js/app.js": "./js/app.js?v=02015f206d",
+    "./js/army.js": "./js/army.js?v=87886dac52",
+    "./js/badge-refs.js": "./js/badge-refs.js?v=7373c539d6",
+    "./js/casualties.js": "./js/casualties.js?v=d15b4984fa",
+    "./js/chain.js": "./js/chain.js?v=46668de4d7",
+    "./js/chainopt.js": "./js/chainopt.js?v=224fe410a8",
+    "./js/db.js": "./js/db.js?v=62f043ba28",
+    "./js/engine.js": "./js/engine.js?v=65a0b7d26b",
+    "./js/hero-match.js": "./js/hero-match.js?v=6e6ab30ac6",
+    "./js/hero-refs.js": "./js/hero-refs.js?v=a5520206b6",
+    "./js/heroes-data.js": "./js/heroes-data.js?v=3d239c15b7",
+    "./js/job.js": "./js/job.js?v=f200b9614a",
+    "./js/migrate.js": "./js/migrate.js?v=655694f29b",
+    "./js/numfmt.js": "./js/numfmt.js?v=ce821992d7",
+    "./js/objectives.js": "./js/objectives.js?v=8e3a33a860",
+    "./js/ocr-cells.js": "./js/ocr-cells.js?v=661deda0e7",
+    "./js/ocr-image.js": "./js/ocr-image.js?v=dda5163820",
+    "./js/ocr-layout.js": "./js/ocr-layout.js?v=0b9f4fd2a0",
+    "./js/ocr-order.js": "./js/ocr-order.js?v=2b3ed6621c",
+    "./js/ocr-patch.js": "./js/ocr-patch.js?v=1ad98a7de0",
+    "./js/ocr-report.js": "./js/ocr-report.js?v=22e2d473b8",
+    "./js/ocr-ui.js": "./js/ocr-ui.js?v=e959cff98e",
+    "./js/ocr.js": "./js/ocr.js?v=f94ced5771",
+    "./js/presets.js": "./js/presets.js?v=e2d1674db4",
+    "./js/roles.js": "./js/roles.js?v=60d1880fe4",
+    "./js/roster.js": "./js/roster.js?v=4175a71923",
+    "./js/save-file.js": "./js/save-file.js?v=deb483e255",
+    "./js/scenarios.js": "./js/scenarios.js?v=2f251ba870",
+    "./js/side-upgrade.js": "./js/side-upgrade.js?v=adba082803",
+    "./js/skill-rule.js": "./js/skill-rule.js?v=47a96153a5",
+    "./js/solver.js": "./js/solver.js?v=731681474d",
+    "./js/state.js": "./js/state.js?v=dc664f32b8",
+    "./js/storage.js": "./js/storage.js?v=3dfe6dc686",
+    "./js/ui-troops.js": "./js/ui-troops.js?v=d64b5aad48",
+    "./js/ui/chain.js": "./js/ui/chain.js?v=d6b7c591b0",
+    "./js/ui/data.js": "./js/ui/data.js?v=861880db18",
+    "./js/ui/database.js": "./js/ui/database.js?v=e772cfe3b9",
+    "./js/ui/dom.js": "./js/ui/dom.js?v=af2ecd580c",
+    "./js/ui/ocr-panel.js": "./js/ui/ocr-panel.js?v=4261c6d98c",
+    "./js/ui/search.js": "./js/ui/search.js?v=8a74022ee0",
+    "./js/ui/side.js": "./js/ui/side.js?v=554516d802",
+    "./js/ui/simulate.js": "./js/ui/simulate.js?v=67b46b1aa9",
+    "./js/ui/threats.js": "./js/ui/threats.js?v=f2dd0d5a04",
+    "./js/ui/view.js": "./js/ui/view.js?v=7a46bca028"
+  } }
+  </script>
 </head>
 <body data-job="rally">
   <header class="top">
@@ -32,6 +82,9 @@
     </details>
   </header>
 
+  <div id="load-error" role="alert" hidden>
+    <div class="notice"><span>This page didn't load properly. Reloading won't change your saved setups.</span> <button id="load-retry">Reload</button></div>
+  </div>
   <div id="notice" role="status" aria-live="polite"></div>
   <nav class="tabs" id="tabs" aria-label="Steps"></nav>
 
@@ -45,6 +98,21 @@
     <section id="tab-db" class="tab"></section>
   </main>
 
-  <script type="module" src="js/app.js"></script>
+  <script id="load-check">
+    // Part of the page, so it works even when the app's scripts don't. If the app hasn't started by
+    // the time the page has loaded, show a message. Reload gets a fresh copy of every file first.
+    addEventListener('load', () => {
+      if (!document.body.dataset.started) document.getElementById('load-error').hidden = false;
+    });
+    const retry = document.getElementById('load-retry');
+    retry.addEventListener('click', () => {
+      retry.disabled = true;
+      const scripts = Object.values(JSON.parse(document.getElementById('versions').textContent).imports);
+      const styles = [...document.querySelectorAll('link[rel=stylesheet]')].map(l => l.href);
+      Promise.all([location.href, ...styles, ...scripts].map(url => fetch(url, { cache: 'reload' }).catch(() => {})))
+        .then(() => location.reload());
+    });
+  </script>
+  <script type="module" src="js/app.js?v=02015f206d"></script>
 </body>
 </html>
