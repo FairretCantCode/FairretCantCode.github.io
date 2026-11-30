@@ -19,3 +19,4 @@
 .ocr-thumb { height: 48px; }
 .ocr-side > .small { margin: 8px 0; }
 .ocr-cell small { font-size: 12px; }
+.ocr-order { display: grid; gap: 8px; justify-items: start; }

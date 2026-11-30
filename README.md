@@ -462,6 +462,8 @@ first time, to download Tesseract.js and its English data.
 - Anything else is flagged or left blank. Flagged values aren't applied until you tick "correct" or
   type over them, and blanks never overwrite existing values.
 - Stats go by the row's **label**. If the label and the row order disagree, the row is flagged.
+- If only a quarter of the stat labels or fewer can be read (such as in another language), stats
+  are read **by order**. See below.
   Stats are shown as Attack, Defense, Lethality, Health, and types as Infantry, Cavalry, Archer.
 - Heroes go by their **class badge**, because the game lists infantry, *archer*, cavalry.
 - Governor gear on a hero page looks like a row of troops. On a hero page without a stats table,
@@ -477,6 +479,24 @@ first time, to download Tesseract.js and its English data.
 - Each screenshot keeps its own results, because they can be from different battles. You choose
   where each side goes, since the game's left side isn't always the attacker. Stats, counts,
   levels and heroes can be applied separately.
+
+**Other languages (reading by order):** the app shows one row's values and asks which stat it is.
+**No stats are used until the user answers**, and their answer covers both sides.
+- Only stats that fit the number of rows are offered: one for a full table, or more if some rows
+  are cut off. A wrong answer puts every value in the wrong place, so nothing is chosen for them.
+- If a label that was read doesn't fit the answer, every value is flagged.
+- Only then can numbers also look like `313,6%`, `397.569`, `397 569` or `397'569`, and a comma
+  can be the decimal point. They still have to pass the same checks. English reports still only
+  use the English format.
+- **Traditional Chinese is confirmed for the stats page, from one real screenshot.** Its order,
+  number format and "Lv." match English. Its hero page hasn't been tested.
+- **Other languages aren't confirmed.** This assumes they list stats in the same order. Also
+  untested: layouts that run right to left, other number formats in the game's own font, and
+  translated versions of "Lv.". Levels after one may be flagged or left blank.
+- The code is `readByOrder` (`js/ocr-report.js`), `orderQuestion` and `statsByOrder`
+  (`js/ocr-order.js`), and `worldNumbers` (`js/ocr-cells.js`). To test it with real OCR, add
+  `--order` to the command below. It covers the labels on the real screenshots, and makes reports
+  in six languages. These use approximate labels, not the game's own wording, and ordinary fonts.
 
 **Troop levels and TrueGold:** a level such as 8.4 is shown as an average, not a troop tier
 (`T10.1`–`T10.5` are something else). "No badge", "badge not readable" and "badge number" are kept
@@ -503,7 +523,8 @@ portrait art can't be recognized. Wrong heroes scored up to 0.78 in tests, close
 so check the hero name.
 
 **Limits**
-- Only seven real screenshots were available (one phone size, English, positive bonuses).
+- Only eight real screenshots were available (seven English from one phone size, and one cropped
+  Traditional Chinese stats page, all with positive bonuses).
 - Partly filled stars aren't counted on portraits under 100 px. Full stars still are.
 - Text over artwork that is less than about 9 px high is always flagged, so full-size screenshots
   work best. Very small or heavily compressed images mostly come out flagged or blank.
@@ -521,12 +542,12 @@ directory outside the repo, run `npm i --save-exact tesseract.js@5.1.1 sharp@0.3
 ```
 OCR_NODE_MODULES=<that directory>/node_modules \
 KINGSHOT_OCR_FIXTURES=./test_human/ocr \
-node test/ocr-fixtures.mjs --variants --holdout --holdout2 --holdout3 --synthetic -v
+node test/ocr-fixtures.mjs --variants --holdout --holdout2 --holdout3 --synthetic --order -v
 ```
 
 It exits with 0 if everything passed and 1 if anything failed, including any wrong value that was
 accepted. **77 means it was skipped** and nothing was tested, so it isn't a pass.
-`--synthetic` also works without the private screenshots, and says so.
+`--synthetic` and `--order` also work without the private screenshots, and say so.
 `scripts/eval_heroes.mjs` tests hero matching on public portraits only. Use
 `scripts/build_hero_refs.mjs` and `scripts/build_badge_refs.mjs` to rebuild the comparison data
 after adding a hero. Each script explains its setup at the top.

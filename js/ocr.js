@@ -124,7 +124,8 @@ export function fromText(parsed, crop = 'full') {
 export function keepSide(report, crop) {
   if (crop === 'full') return report;
   const other = crop === 'left' ? 'right' : 'left';
-  return { ...report, sides: { ...report.sides, [other]: { stats: { inf: {}, cav: {}, arc: {} }, troops: {}, level: {}, tg: {}, heroes: {} } } };
+  const order = report.order && { rows: report.order.rows.map(r => ({ ...r, [other]: null })) };
+  return { ...report, order, sides: { ...report.sides, [other]: { stats: { inf: {}, cav: {}, arc: {} }, troops: {}, level: {}, tg: {}, heroes: {} } } };
 }
 
 // Reads one screenshot file. -> a readReport() result.

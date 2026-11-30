@@ -41,6 +41,11 @@ export function makeDraft(side) {
   return d;
 }
 
+// Puts one side's stats in its draft (see statsByOrder), replacing any that were there.
+export function setDraftStats(d, stats) {
+  for (const t of TYPES) d.stats[t] = Object.fromEntries(STAT_KEYS.map(k => [k, field(stats?.[t]?.[k])]));
+}
+
 // Skill levels for a hero draft: what the user typed, or the sourced assumption. Both the hero
 // and the stars must be usable before anything is assumed.
 export function heroSkills(h, heroes) {

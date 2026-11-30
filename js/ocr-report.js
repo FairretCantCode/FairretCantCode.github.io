@@ -49,7 +49,7 @@ export function parseLabel(text) {
 
 // Assigns rows by their LABEL. The game's row order is only a cross-check: if a label doesn't fit
 // the offset most rows agree on, the row is flagged. An unreadable label is never filled in from
-// its position. rows = [{k, label: {type, stat} | null}] in grid order.
+// its position here (see readByOrder for tables where almost none can be read). rows = [{k, label: {type, stat} | null}] in grid order.
 export function assignStatRows(rows) {
   const order = statRowOrder(TYPES);
   const idx = r => order.findIndex(o => o.type === r.label.type && o.stat === r.label.stat);
@@ -71,7 +71,34 @@ export function assignStatRows(rows) {
   });
 }
 
+// Reads a table's values without knowing which stat each row is. The grid also has guessed rows
+// above and below the table, so this only uses the rows that were seen, plus neighbours where both
+// values can be read (their text may not be green or red). rows = [{k, seen, cells, label}]
+// -> { rows: [{left, right, label}] } from top to bottom, or null if it isn't clearly a stat table.
+export async function readByOrder(rows, read, size = statRowOrder(TYPES).length) {
+  let first = rows.findIndex(r => r.seen), last = rows.findLastIndex(r => r.seen);
+  if (first < 0 || last - first + 1 > size) return null;
+  const done = new Map();
+  const get = async i => {
+    if (!done.has(i)) done.set(i, { left: await read(rows[i].cells.left), right: await read(rows[i].cells.right), label: rows[i].label });
+    return done.get(i);
+  };
+  const extra = async i => {
+    if (last - first + 1 >= size || !rows[i]) return false;
+    const r = await get(i);
+    return r.left.value != null && r.right.value != null;
+  };
+  for (let i = first; i <= last; i++) await get(i);
+  while (await extra(first - 1)) first--;
+  while (await extra(last + 1)) last++;
+  if (rows[last].k - rows[first].k !== last - first) return null; // a row is missing in between
+  const list = rows.slice(first, last + 1).map((_, i) => done.get(first + i));
+  const values = list.flatMap(r => [r.left, r.right]).filter(c => c.value != null).length;
+  return list.length >= 4 && values >= list.length ? { rows: list } : null;
+}
+
 // ---------------- sections ----------------
+// -> false, true (read by label) or { rows } (read by order)
 async function readStats(img, ocr, sides, warnings, step) {
   const grid = findStatGrid(img);
   if (!grid) return false;
@@ -86,6 +113,15 @@ async function readStats(img, ocr, sides, warnings, step) {
     step(1);
   }
   const done = assignStatRows(rows);
+  // Almost no readable labels: probably another language. A few can be read by chance, because
+  // some words are nearly the same as in English.
+  if (done.filter(r => r.label).length * 4 <= rows.filter(r => r.seen).length) {
+    const order = await readByOrder(rows, async cell => {
+      step(1);
+      return readCell(ocr, cell, { kind: 'pct', textH: grid.textH, world: true });
+    });
+    if (order) return order;
+  }
   if (!done.some(r => r.label)) return false;
   for (const r of done) {
     if (!r.label) {
@@ -105,13 +141,13 @@ async function readStats(img, ocr, sides, warnings, step) {
   return true;
 }
 
-async function readTroops(img, ocr, sides, warnings, tiles, step) {
+async function readTroops(img, ocr, sides, warnings, tiles, step, world) {
   for (const strip of findTroopStrips(img, tiles)) {
     const got = [];
     for (let s = 0; s < 2; s++) {
       if (!strip.sides[s]) continue;
       const list = [];
-      for (const t of strip.sides[s]) { list.push(await readCell(ocr, troopCells(img, t).count, { kind: 'count', textH: 0.175 * t.size })); step(1); }
+      for (const t of strip.sides[s]) { list.push(await readCell(ocr, troopCells(img, t).count, { world, kind: 'count', textH: 0.175 * t.size })); step(1); }
       got.push({ s, list });
     }
     // Governor gear also sits in rows of six, so the numbers underneath decide. Most must be readable.
@@ -126,7 +162,7 @@ async function readTroops(img, ocr, sides, warnings, tiles, step) {
       for (let i = 0; i < 3; i++) {
         const type = TYPES[i], t = strip.sides[s][i], c = troopCells(img, t);
         side.troops[type] = list[i];
-        side.level[type] = await readCell(ocr, c.level, { kind: 'level', textH: 0.125 * t.size, colour: 'white', alt: 'core' });
+        side.level[type] = await readCell(ocr, c.level, { world, kind: 'level', textH: 0.125 * t.size, colour: 'white', alt: 'core' });
         side.tg[type] = await readBadge(ocr, img, t, c.badge);
         step(2);
       }
@@ -232,20 +268,24 @@ export function dropFalseTroops(found, sides, warnings) {
 }
 
 // ocr(bytes, {psm, chars}) -> {text, confidence}
-// -> { found: {stats, troops, heroes}, sides: {left, right}, warnings: [] }
+// -> { found: {stats, troops, heroes}, sides: {left, right}, warnings: [], order }
+// order = null, or { rows } when the stat names couldn't be read. Those stats aren't in `sides`
+// until the user says which stat a row is (see ocr-order.js).
 export async function readReport(img, ocr, { heroes = {}, onProgress } = {}) {
   const sides = { left: emptySide(), right: emptySide() }, warnings = [];
   let n = 0;
   const step = (k) => { n += k; onProgress?.(Math.min(0.98, 1 - Math.exp(-n / 40))); };
   const tiles = findTiles(img);
+  const stats = await readStats(img, ocr, sides, warnings, step), order = stats?.rows ? stats : null;
   const found = {
-    stats: await readStats(img, ocr, sides, warnings, step),
-    troops: await readTroops(img, ocr, sides, warnings, tiles, step),
+    stats: !!stats,
+    troops: await readTroops(img, ocr, sides, warnings, tiles, step, !!order),
     heroes: await readHeroes(img, ocr, sides, warnings, tiles, heroes, step),
   };
   // Digit check, one font style at a time.
   const all = SIDES.map(s => sides[s]);
   crossCheckDigits(all.flatMap(s => TYPES.flatMap(t => STAT_KEYS.map(k => s.stats[t][k]).filter(Boolean))));
+  if (order) crossCheckDigits(order.rows.flatMap(r => [r.left, r.right]));
   crossCheckDigits(all.flatMap(s => TYPES.map(t => s.troops[t]).filter(Boolean)));
   crossCheckDigits(all.flatMap(s => TYPES.map(t => s.level[t]).filter(Boolean)));
   const heroList = all.flatMap(s => Object.values(s.heroes));
@@ -254,5 +294,5 @@ export async function readReport(img, ocr, { heroes = {}, onProgress } = {}) {
   crossCheckDigits(heroList.flatMap(h => Object.values(h.gear).map(g => g.mastery)));
   dropFalseTroops(found, sides, warnings);
   onProgress?.(1);
-  return { found, sides, warnings };
+  return { found, sides, warnings, order };
 }

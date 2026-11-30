@@ -339,6 +339,40 @@ await wait(20);
   assert.strictEqual(JSON.stringify(side()), applied);
   clean(G, 'removing screenshots');
 
+  // The stat names couldn't be read: no stats are used until the user says which stat a row is.
+  fire(G.document.body, 'paste', { clipboardData: { files: [image] } });
+  await until(() => ocr.length === 1, 'reading by order');
+  const orderRows = Array.from({ length: 11 }, (_, i) => ({ left: ok(300 + i), right: ok(500 + i), label: null }));
+  const rep = report({ troops: { inf: ok(777) } });
+  ocr.shift()({ ...rep, order: { rows: orderRows } });
+  const TOP = '[data-ocr-top="0"]', STAT = (t, k) => `[data-ocr-field="0.left.stats.${t}.${k}"]`;
+  await until(() => G.$(TOP), 'the question');
+  assert.match(G.$('.ocr-order').textContent, /Find the row with \+300\.0% and \+500\.0%/);
+  assert.deepStrictEqual(G.$(TOP).querySelectorAll('option').map(o => o.textContent), ['choose…', 'Infantry Attack', 'Infantry Defense']);
+  assert.ok(!G.$(STAT('inf', 'atk')) && G.$('[data-ocr-part="0.left.stats"]').disabled);
+  const statsBefore = JSON.stringify(side().stats);
+  G.set('[data-ocr-dest="0.left"]', 'garrison:t2');
+  await wait(5);
+  G.click(APPLY);
+  assert.strictEqual(JSON.stringify(side().stats), statsBefore, 'no stats before the answer');
+  assert.strictEqual(side().leaderTroops.inf, 777);
+  assert.match(G.$('.ocr-side [role="status"]').textContent, /Stats weren't applied, because you haven't chosen/);
+  const pickTop = async v => { G.set(TOP, v); await wait(5); };
+  await pickTop('0');
+  assert.deepStrictEqual([['inf', 'atk'], ['cav', 'atk'], ['arc', 'let']].map(([t, k]) => G.$(STAT(t, k)).getAttribute('value')), ['300', '304', '310']);
+  assert.match(G.$('.ocr-order').textContent, /Matched by row order/);
+  await pickTop('1'); // changing the answer moves every value
+  assert.deepStrictEqual([['inf', 'atk'], ['inf', 'def'], ['cav', 'atk'], ['arc', 'hp']].map(([t, k]) => G.$(STAT(t, k)).getAttribute('value')), ['', '300', '303', '310']);
+  await pickTop('');
+  assert.ok(!G.$(STAT('inf', 'def')));
+  await pickTop('1');
+  const atkBefore = side().stats.inf.atk;
+  G.click(APPLY);
+  assert.deepStrictEqual([side().stats.inf.atk, side().stats.inf.def, side().stats.arc.hp], [atkBefore, 300, 310], 'the cut-off stat is left alone');
+  G.click('[data-ocr-remove="0"]');
+  assert.ok(!G.$(TOP));
+  clean(G, 'reading by order');
+
   // A newer upload in the same panel replaces an older one that finishes later.
   fire(G.document.body, 'paste', { clipboardData: { files: [image] } });
   await until(() => ocr.length === 1, 'older');

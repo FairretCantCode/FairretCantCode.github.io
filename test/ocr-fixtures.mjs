@@ -1,7 +1,7 @@
 // PRIVATE end-to-end test: real screenshots -> decode -> the app's own pipeline -> real Tesseract.js.
 // Needs the git-ignored screenshots and truth.json, plus two packages in a temp directory:
 //   npm i --save-exact tesseract.js@5.1.1 sharp@0.34.4      (in a directory OUTSIDE the repo)
-//   OCR_NODE_MODULES=<that dir>/node_modules node test/ocr-fixtures.mjs [--variants] [--holdout] [--holdout2] [--holdout3] [--synthetic] [-v]
+//   OCR_NODE_MODULES=<that dir>/node_modules node test/ocr-fixtures.mjs [--variants] [--holdout] [--holdout2] [--holdout3] [--synthetic] [--order] [-v]
 // KINGSHOT_OCR_FIXTURES sets the screenshot folder (default ./test_human/ocr).
 // Exit codes: 0 = passed, 1 = failed, 77 = SKIPPED (nothing was tested, so it isn't a pass).
 // It only prints numbers, never text from the screenshots (names, mail ID). Nothing is uploaded:
@@ -11,7 +11,8 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { TYPES } from '../js/db.js';
 import { HERO_DB } from '../js/heroes-data.js';
-import { STAT_KEYS } from '../js/ocr-order.js';
+import { orderQuestion, STAT_KEYS, statsByOrder } from '../js/ocr-order.js';
+import { findStatGrid, statCells } from '../js/ocr-layout.js';
 import { readReport, SIDES } from '../js/ocr-report.js';
 import { TESSERACT_VERSION, makeOcr } from '../js/ocr.js';
 
@@ -24,7 +25,7 @@ let sharp, tess, version;
 try { sharp = req('sharp'); tess = req('tesseract.js'); version = JSON.parse(readFileSync(join(resolve(process.env.OCR_NODE_MODULES), 'tesseract.js/package.json'))).version; } catch (e) { skip(`can't load sharp and tesseract.js: ${e.message}`); }
 if (version !== TESSERACT_VERSION) { console.error(`FAILED: the browser uses tesseract.js ${TESSERACT_VERSION}, but ${version} is installed here`); process.exit(1); }
 const haveReal = existsSync(join(dir, 'truth.json'));
-if (!haveReal && !flags.has('--synthetic')) skip(`no private screenshots in ${dir}`);
+if (!haveReal && !flags.has('--synthetic') && !flags.has('--order')) skip(`no private screenshots in ${dir}`);
 if (!haveReal) console.log(`NOTE: no private screenshots in ${dir}, so only the synthetic images are tested.`);
 
 const cache = resolve(process.env.OCR_NODE_MODULES, '..');
@@ -49,7 +50,21 @@ function tally(score, group, cell, expected, where) {
 }
 // Used when truth.json doesn't name the hero. Identified from public art (see the README).
 const HERO_IDS = { inf: 'Helga', arc: 'Saul', cav: 'Jabel' };
+// Answers the app's question as a user would: the choice whose stat has the values it shows. One
+// side isn't enough, because it can have the same value for two stats (such as Attack and Defense).
+// -> the choice, or null unless exactly one fits.
+const statOf = (truth, side, t, k) => (Array.isArray(truth[side].stats?.[t]) ? truth[side].stats[t][STAT_KEYS.indexOf(k)] : truth[side].stats?.[t]?.[k]);
+function answerOrder(r, truth) {
+  const { row, choices } = orderQuestion(r.order, TYPES), shown = r.order.rows[row];
+  const fit = choices.filter(c => SIDES.every(s => shown[s].value == null || shown[s].value === statOf(truth, s, c.type, c.stat)));
+  return fit.length === 1 ? fit[0] : null;
+}
 function scoreFile(score, file, truth, r) {
+  if (r.order) {
+    const answer = Array.isArray(truth.left) ? null : answerOrder(r, truth);
+    for (const s of SIDES) r.sides[s].stats = statsByOrder(r.order, s, answer?.top, TYPES);
+    if (Array.isArray(truth.left)) { score.stats.n++; score.stats.WRONG++; score.stats.notes.push(`WRONG stats: ${file}: asked about a stat table on a hero page`); }
+  }
   for (const side of SIDES) {
     const T = truth[side], S = r.sides[side];
     if (Array.isArray(T)) {
@@ -188,6 +203,76 @@ if (flags.has('--synthetic')) {
   }
   show('synthetic tables: 8 images with random numbers, fonts and sizes, half as JPEG', score, Date.now() - t0);
   totalWrong += wrongOf(score);
+}
+
+// ---------------- stats read by order, without readable names ----------------
+function scoreOrder(score, r, truth, from, where) {
+  const before = SIDES.flatMap(s => TYPES.flatMap(t => Object.keys(r.sides[s].stats[t])));
+  if (before.length) { score.stats.n++; score.stats.WRONG++; score.stats.notes.push(`WRONG stats: ${where}: ${before.length} stats were used before the question`); }
+  const all = TYPES.flatMap(t => STAT_KEYS.map(k => ({ t, k })));
+  const expected = (side, { t, k }) => statOf(truth, side, t, k);
+  if (!r.order) { for (const s of SIDES) for (const a of all.slice(from)) tally(score, 'stats', null, expected(s, a), `${where} ${s} ${a.t} ${a.k} (no question)`); return; }
+  const right = answerOrder(r, truth);
+  score.question.n++;
+  if (right && right.top >= from) score.question.ok++;
+  else { score.question.blank++; score.question.notes.push(`blank question: ${where}: ${r.order.rows.length} rows, no single choice fits`); }
+  for (const s of SIDES) {
+    const stats = right ? statsByOrder(r.order, s, right.top, TYPES) : null;
+    for (const a of all.slice(from)) tally(score, 'stats', stats?.[a.t][a.k], expected(s, a), `${where} ${s} ${a.t} ${a.k}`);
+  }
+}
+if (flags.has('--order')) {
+  groups.push('question');
+  if (haveReal) {
+    const truth = JSON.parse(readFileSync(join(dir, 'truth.json'), 'utf8'));
+    const files = Object.keys(truth).filter(f => truth[f].left?.stats);
+    const score = newScore(), t0 = Date.now();
+    for (const f of files) for (const cut of [0, 1, 5]) for (const k of [1, 0.8]) {
+      const full = await decode(sharp(readFileSync(join(dir, f))).resize(Math.round((await sharp(join(dir, f)).metadata()).width * k)));
+      const g = findStatGrid(full), seen = g.rows.filter(x => x.seen);
+      // Cover every stat name with the colour beside it, then cut off the top rows.
+      for (const row of g.rows) {
+        const c = statCells(full, g, row).label;
+        if (!c) continue;
+        for (let y = c.y; y < c.y + c.height; y++) for (let x = c.x; x < c.x + c.width; x++) full.data.copyWithin((y * full.width + x) * 4, (y * full.width + c.x) * 4, (y * full.width + c.x) * 4 + 4);
+      }
+      const top = cut ? Math.round(seen[cut].y - g.pitch / 2) : 0;
+      const img = { width: full.width, height: full.height - top, data: full.data.slice(top * full.width * 4) };
+      scoreOrder(score, await readReport(img, ocr, { heroes: HERO_DB }), truth[f], cut, `${f} at ${k}x, first ${cut} rows cut off`);
+    }
+    show(`real reports with the stat names covered, ${files.length} files x 6`, score, Date.now() - t0);
+    totalWrong += wrongOf(score);
+  }
+  let seed = 77; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  // Made-up labels, not the game's own wording. They only have to look like another language.
+  const LANGS = {
+    Spanish: [['Infantería', 'Caballería', 'Arquero'], ['Ataque', 'Defensa', 'Letalidad', 'Salud'], ','],
+    German: [['Infanterie', 'Kavallerie', 'Bogenschützen'], ['Angriff', 'Verteidigung', 'Letalität', 'Gesundheit'], ','],
+    French: [['Infanterie', 'Cavalerie', 'Archer'], ['Attaque', 'Défense', 'Létalité', 'Santé'], ','],
+    Russian: [['Пехота', 'Кавалерия', 'Лучники'], ['Атака', 'Защита', 'Летальность', 'Здоровье'], ','],
+    Japanese: [['歩兵', '騎兵', '弓兵'], ['攻撃力', '防御力', '殺傷力', 'HP'], '.'],
+    Chinese: [['步兵', '骑兵', '弓兵'], ['攻击', '防御', '杀伤', '生命'], '.'],
+  };
+  for (const [lang, [types, stats, point]] of Object.entries(LANGS)) {
+    const score = newScore(), t0 = Date.now();
+    // Several fonts, because the game's font in each language is unknown.
+    for (const [n, cut, font] of [[0, 0, 'Verdana'], [1, 3, 'Arial'], [0, 1, 'Trebuchet MS']]) {
+      const W = [923, 1080][n], k = W / 923, truth = { left: { stats: {} }, right: { stats: {} } };
+      let svg = '', line = 0;
+      TYPES.forEach((t, ti) => STAT_KEYS.forEach((key, si) => {
+        const v = SIDES.map(s => ((truth[s].stats[t] ||= {})[key] = +(rnd() * 700 + 20).toFixed(1)));
+        if (ti * 4 + si < cut) return;
+        const y = 140 + line++ * 75, up = v[0] >= v[1], num = x => `+${x.toFixed(1).replace('.', point)}%`;
+        svg += `<rect x="34" y="${y - 38}" width="856" height="75" fill="${line % 2 ? '#faeddd' : '#ebdecb'}"/>`
+          + `<text x="223" y="${y + 9}" fill="${up ? '#4caf2a' : '#f02020'}">${num(v[0])}</text><text x="461" y="${y + 9}" fill="#6b4a3a">${types[ti]} ${stats[si]}</text>`
+          + `<text x="699" y="${y + 9}" fill="${up ? '#f02020' : '#4caf2a'}">${num(v[1])}</text>`;
+      }));
+      const s = sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${Math.round(1250 * k)}"><rect width="100%" height="100%" fill="#e8dcc5"/><g transform="scale(${k})" font-family="${font}" font-weight="bold" font-size="27" text-anchor="middle">${svg}</g></svg>`));
+      scoreOrder(score, await readReport(await decode(s), ocr, { heroes: HERO_DB }), truth, cut, `${lang}, ${font}, first ${cut} rows cut off`);
+    }
+    show(`${lang} (made-up report, "${point}" decimals)`, score, Date.now() - t0);
+    totalWrong += wrongOf(score);
+  }
 }
 
 await worker.terminate();

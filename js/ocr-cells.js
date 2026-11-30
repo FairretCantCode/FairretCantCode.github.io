@@ -31,6 +31,22 @@ export function parseCell(text, kind) {
   return { value: +(`${m[1] === '-' ? '-' : ''}${int}${frac ? `.${frac}` : ''}`), sign: m[1], int, frac, key: `${int}.${frac}` };
 }
 
+// Other languages can write 313,6% and 397.569, 397 569 or 397'569. This wraps the OCR engine so it
+// returns them in the English format, and the same strict checks still apply. Only used when the
+// stat names couldn't be read: English reports never need it.
+export function worldNumbers(ocr) {
+  const fix = {
+    pct: t => t.replace(/,/g, '.'),
+    level: t => t.replace(/,/g, '.'),
+    count: t => t.trim().replace(/(\d)[.'’\s](?=\d{3}(?!\d))/g, '$1,'),
+  };
+  return kind => async (bytes, o) => {
+    const extra = { pct: ',', level: ',', count: ".'" }[kind] || '';
+    const r = await ocr(bytes, { ...o, chars: o.chars === CELL_KINDS[kind].chars ? o.chars + extra : o.chars });
+    return { ...r, text: fix[kind] ? fix[kind](String(r.text ?? '')) : r.text };
+  };
+}
+
 // Sanity limits per kind. Out-of-range values are flagged, never clamped.
 export function plausible(value, kind) {
   if (kind === 'pct') return value >= -100 && value < 5000;
@@ -65,8 +81,9 @@ export function textLine(comps, w, h, anchor = 'centre') {
 }
 
 // What the pixels alone say about a number: glyph counts, the decimal point and the sign.
-// `unsure` means glyphs touch, so they can't be counted.
-export function cellShape(line, kind) {
+// `unsure` means glyphs touch, so they can't be counted. comma: the decimal point can be a comma,
+// which can be taller than a point. Its tail goes below the line, unlike any digit or "%".
+export function cellShape(line, kind, { comma = false } = {}) {
   if (!line) return null;
   const { run, H, base } = line;
   let tall = run.filter(c => c.h > 0.72 * H);
@@ -80,7 +97,8 @@ export function cellShape(line, kind) {
     const k = c.w / unit, r = Math.round(k);
     if (kind === 'count' && Number.isFinite(k) && Math.abs(k - r) < 0.25) extra += r - 1; else unsure = true;
   }
-  const isDot = c => c.h < 0.42 * H && c.w < 0.45 * H && c.y1 > base - 0.22 * H && c.y0 > base - 0.5 * H;
+  const isComma = c => comma && c.h < 0.65 * H && c.w < 0.5 * H && c.y1 > base + 0.08 * H && c.y0 > base - 0.4 * H;
+  const isDot = c => (c.h < 0.42 * H && c.w < 0.45 * H && c.y1 > base - 0.22 * H && c.y0 > base - 0.5 * H) || isComma(c);
   const dots = run.filter(isDot).filter(c => tall.some(t => t.cx < c.cx) && tall.some(t => t.cx > c.cx));
   let sign = '';
   if (SIGNED.has(kind) && tall.length) {
@@ -218,8 +236,9 @@ export function crossCheckDigits(cells) {
 }
 
 // Reads one cell. region: RGBA crop. textH: expected digit height in the region, in pixels.
-// ocr(bytes, {psm, chars}) -> {text, confidence}
-export async function readCell(ocr, region, { kind, textH, colour = 'flat', alt = null, anchor = 'centre', psm = '7' }) {
+// ocr(bytes, {psm, chars}) -> {text, confidence}. world: allow other languages' number formats.
+export async function readCell(ocr, region, { kind, textH, colour = 'flat', alt = null, anchor = 'centre', psm = '7', world = false }) {
+  if (world) ocr = worldNumbers(ocr)(kind);
   if (!region) return { value: null, status: 'missing', confidence: 0, why: 'outside the screenshot', reads: [] };
   const chars = CELL_KINDS[kind].chars, prepared = [];
   const flat = colour === 'flat';
@@ -230,7 +249,7 @@ export async function readCell(ocr, region, { kind, textH, colour = 'flat', alt 
     const labels = new Int32Array(m.width * m.height);
     const comps = components(m.ink.map(v => (v >= t ? 1 : 0)), m.width, m.height, labels);
     const line = textLine(comps, m.width, m.height, anchor);
-    const shape = cellShape(line, kind);
+    const shape = cellShape(line, kind, { comma: world });
     const out = { m, labels, line, shape };
     prepared.push(out);
     return out;

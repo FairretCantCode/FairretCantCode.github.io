@@ -5,11 +5,11 @@ import { TYPES } from '../js/db.js';
 import { HERO_DB } from '../js/heroes-data.js';
 import { HERO_REFS } from '../js/hero-refs.js';
 import { BADGE_REFS } from '../js/badge-refs.js';
-import { heroesInDisplayOrder, STAT_KEYS, STAT_NAMES, statRowOrder } from '../js/ocr-order.js';
+import { heroesInDisplayOrder, orderQuestion, STAT_KEYS, STAT_NAMES, statRowOrder, statsByOrder } from '../js/ocr-order.js';
 import { brightInk, components, crop, inkMap, resize, toPGM } from '../js/ocr-image.js';
-import { cellShape, combineReads, crossCheckDigits, parseCell, readCell, shapeAgrees, textLine } from '../js/ocr-cells.js';
+import { cellShape, combineReads, crossCheckDigits, parseCell, readCell, shapeAgrees, textLine, worldNumbers } from '../js/ocr-cells.js';
 import { countStars, findGear, findStatGrid, findTroopStrips, GEAR_SLOTS } from '../js/ocr-layout.js';
-import { assignStatRows, dropFalseTroops, parseLabel, pickLevel, readReport } from '../js/ocr-report.js';
+import { assignStatRows, dropFalseTroops, parseLabel, pickLevel, readByOrder, readReport } from '../js/ocr-report.js';
 import { GRID, MATCH, matchHero } from '../js/hero-match.js';
 import { assumedSkillLevels } from '../js/skill-rule.js';
 import { applyPatch, buildPatch, heroSkills, issues, makeDraft } from '../js/ocr-patch.js';
@@ -123,6 +123,16 @@ await test('hero levels: yellow (Drill Camp) is only used when white isn\'t clea
   assert.ok(ink([245, 232, 114], 'yellow') > 200 && ink([245, 232, 114], 'white') < 110 && ink([245, 232, 114], 'core') < 110);
   for (const rgb of [[255, 255, 255], [230, 150, 60], [247, 150, 90]]) assert.ok(ink(rgb, 'yellow') < 110, rgb.join());
 });
+await test('a comma only counts as the decimal point when other number formats are allowed', () => {
+  // A tall comma whose tail goes below the line.
+  const run = PCT.map((c, i) => (i === 4 ? glyph(94, 24, 12, 17) : c)), line = { run, H: 33, top: 0, base: 32 };
+  const s = cellShape(line, 'pct', { comma: true });
+  assert.deepEqual([s.int, s.frac, s.unsure], [3, 1, false]);
+  assert.equal(cellShape(line, 'pct').int, null);
+  // A mark of the same size on or above the line isn't one.
+  for (const y of [10, 15]) assert.equal(cellShape({ ...line, run: run.map((c, i) => (i === 4 ? glyph(94, y, 12, 17) : c)) }, 'pct', { comma: true }).int, null);
+  assert.deepEqual(cellShape({ ...line, run: PCT }, 'pct', { comma: true }), shapeOf(PCT, 'pct')); // a normal point still works
+});
 await test('textLine drops specks and picks the run nearest the anchor', () => {
   const run = [glyph(40, 10, 20, 30), glyph(64, 10, 20, 30)], other = [glyph(150, 10, 20, 30)], speck = glyph(2, 2, 2, 2);
   assert.deepEqual(textLine([speck, ...run, ...other], 180, 50, 'right').run, other);
@@ -198,6 +208,78 @@ await test('labels decide the stat, and a label in the wrong place is flagged', 
   const one = [0, 1, 2].map(k => ({ k, label: { ...order[k] } })); one[1] = { k: 1, label: L('cav', 'hp') };
   assert.match(assignStatRows(one)[1].conflict, /disagree/);
   assert.equal(assignStatRows(one)[1].label.stat, 'hp'); // kept from the label, never swapped by position
+});
+await test('reading by order: a full table has one choice, and a cut-off one has several', () => {
+  const rows = n => ({ rows: Array.from({ length: n }, (_, i) => ({ left: ok(100 + i), right: ok(200 + i), label: null })) });
+  const full = orderQuestion(rows(12), TYPES);
+  assert.deepEqual(full, { row: 0, choices: [{ top: 0, type: 'inf', stat: 'atk' }] });
+  const cut = orderQuestion(rows(10), TYPES);
+  assert.deepEqual(cut.choices.map(c => c.type + c.stat), ['infatk', 'infdef', 'inflet']);
+  // The first row's values weren't read, so it asks about the next row. The choices move with it.
+  const unread = rows(11);
+  Object.assign(unread.rows[0], { left: missing(), right: missing() });
+  assert.deepEqual(orderQuestion(unread, TYPES), { row: 1, choices: [{ top: 0, type: 'inf', stat: 'def' }, { top: 1, type: 'inf', stat: 'let' }] });
+  // Every side and stat, for every possible choice.
+  for (const n of [4, 9, 12]) for (const { top } of orderQuestion(rows(n), TYPES).choices) {
+    const l = statsByOrder(rows(n), 'left', top, TYPES), r = statsByOrder(rows(n), 'right', top, TYPES);
+    statRowOrder(TYPES).forEach(({ type, stat }, i) => {
+      const at = i - top, here = at >= 0 && at < n;
+      assert.deepEqual([l[type][stat]?.value, r[type][stat]?.value], here ? [100 + at, 200 + at] : [undefined, undefined]);
+    });
+  }
+  // Not answered, or impossible: no stats.
+  for (const top of ['', null, undefined, -1, 1, 1.5]) assert.deepEqual(statsByOrder(rows(12), 'left', top, TYPES), { inf: {}, cav: {}, arc: {} });
+  // A side that was left out stays empty.
+  const one = rows(12); one.rows.forEach(x => { x.right = null; });
+  assert.deepEqual(statsByOrder(one, 'right', 0, TYPES), { inf: {}, cav: {}, arc: {} });
+});
+await test('reading by order: a name that was read and does not fit flags every value', () => {
+  const order = { rows: Array.from({ length: 10 }, (_, i) => ({ left: i ? ok(i) : missing(), right: ok(i), label: i === 3 ? L('cav', 'atk') : null })) };
+  assert.equal(statsByOrder(order, 'left', 1, TYPES).cav.atk.status, 'ok'); // row 3 from Infantry Defense is Cavalry Attack
+  const bad = statsByOrder(order, 'left', 0, TYPES);
+  assert.deepEqual([bad.inf.atk.status, bad.inf.def.status, bad.inf.def.value], ['missing', 'review', 1]);
+  assert.ok(Object.values(bad).flatMap(o => Object.values(o)).every(c => c.status !== 'ok' && /doesn’t fit/.test(c.why)));
+});
+await test('reading by order: guessed rows around the table are left out, unless both values can be read', async () => {
+  // Rows 0-19, with the table at 4-15. `seen` is where red or green text was found.
+  const make = seen => Array.from({ length: 20 }, (_, k) => ({ k, seen: seen(k), label: null, cells: { left: k, right: k + 0.5 } }));
+  const read = async c => (c >= 4 && c < 16 ? ok(c) : missing());
+  const tops = async (...a) => (await readByOrder(...a))?.rows.map(r => r.left.value);
+  const all = [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+  assert.deepEqual(await tops(make(k => k >= 4 && k < 16), read), all);
+  assert.deepEqual(await tops(make(k => k >= 6 && k < 14), read), all); // equal values aren't red or green
+  assert.deepEqual(await tops(make(k => k === 4 || k === 15), read), all);
+  // Only one side could be read, so it might not be a stat row.
+  assert.deepEqual(await tops(make(k => k >= 6 && k < 14), async c => (c === 5 ? missing() : read(c))), all.slice(2));
+  // It never grows past 12 rows, and too many seen rows can't be the stat table.
+  assert.equal((await tops(make(k => k >= 4 && k < 16), async c => ok(c))).length, 12);
+  assert.equal(await tops(make(k => k >= 3 && k < 16), read), undefined);
+  assert.equal(await tops(make(() => false), read), undefined);
+  assert.equal(await tops(make(k => k >= 4 && k < 7), async c => (c >= 4 && c < 7 ? ok(c) : missing())), undefined); // too short
+  assert.equal(await tops(make(k => k >= 4 && k < 16), async c => (c < 8 ? read(c) : missing())), undefined); // mostly unreadable
+  assert.equal(await tops(make(k => k >= 4 && k < 16).filter(r => r.k !== 9), read), undefined); // a row is missing
+});
+await test('number formats: other languages use the same strict checks, and English reads are unchanged', async () => {
+  const asked = [];
+  const as = async (text, kind, chars) => {
+    const r = await worldNumbers(async (b, o) => { asked.push(o.chars); return R(text); })(kind)(null, { chars: chars ?? { pct: '+-0123456789.%', count: '0123456789,', level: 'Lv.0123456789' }[kind] });
+    return parseCell(r.text, kind)?.value ?? null;
+  };
+  for (const [text, v] of [['+313,6%', 313.6], ['+313.6%', 313.6], ['-5,0 %', -5], ['+1.234,5%', null], ['+313,65%', null], ['+3136%', null]]) assert.equal(await as(text, 'pct'), v, text);
+  for (const [text, v] of [['397.569', 397569], ['397 569', 397569], ["1'234'567", 1234567], ['397,569', 397569], ['313.6', null], ['39.75', null], ['12.3456', null], ['397569', null]]) assert.equal(await as(text, 'count'), v, text);
+  assert.deepEqual([await as('Lv.8,7', 'level'), await as('Lv.8.7', 'level')], [8.7, 8.7]);
+  assert.deepEqual(asked.slice(0, 1), ['+-0123456789.%,']);
+  asked.length = 0;
+  await as('12', 'pct', '0123456789'); // reading digits on their own doesn't allow a comma
+  assert.deepEqual(asked, ['0123456789']);
+  for (const text of ['+313,6%', '+313,65%']) assert.equal(parseCell(text, 'pct'), null);
+  for (const text of ['397.569', '397 569.0']) assert.equal(parseCell(text, 'count'), null);
+});
+await test('keeping one side also keeps only its values when reading by order', () => {
+  const report = { sides: { left: {}, right: {} }, order: { rows: [{ left: ok(1), right: ok(2), label: null }] } };
+  assert.deepEqual(keepSide(report, 'left').order.rows[0].right, null);
+  assert.equal(keepSide(report, 'right').order.rows[0].right.value, 2);
+  assert.equal(keepSide({ sides: {}, order: null }, 'left').order, null);
 });
 await test('an unreadable label is never filled in from its position', () => {
   const order = statRowOrder(TYPES);
