@@ -57,7 +57,7 @@ const defaultSearch = () => ({
   limits: { inf: '', cav: '', arc: '' },
   presets: { current: true, offense: false, defense: false },
   useActual: true,
-  poolSource: 'manual',
+  poolSource: 'manual', // joiners: 'all' | 'manual' (the pool below) | 'roster' (the side's players)
   pool: defaultPool(),
 });
 const defaultRallySide = name => withLeaders(newSide(name, { inf: 40000, cav: 40000, arc: 40000 }, [290, 250, 260, 250], 'rally'), 'Amadeus', 'Petra', 'Marlin');

@@ -28,6 +28,14 @@ for (const p of plans) {
   for (const [h, n] of Object.entries(used)) assert.ok(n <= pool.find(x => x.hero === h).count, `${h} used ${n}×`);
 }
 // Successive: reuse allowed → at least as good as shared.
+{ // With no player limit ("All joiners"), "players join once" makes no difference.
+  const any = pool.map(p => ({ ...p, count: Infinity }));
+  const run = shared => optimizeChain({ defender: def, templates: [tmpl, tmpl], heroes: HERO_DB, pool: any, shared, step: 25 });
+  const pick = list => list.map(s => s.plan.map(w => (w.skipped ? 'skipped' : [w.joiners, w.split.n])));
+  const once = await run(true);
+  assert.ok(once[0].plan.every(w => w.skipped || w.joiners.length === 4));
+  assert.deepStrictEqual(pick(once), pick(await run(false)));
+}
 const plansFree = await optimizeChain({ defender: def, templates: [tmpl, tmpl], heroes: HERO_DB, pool, shared: false, step: 25 });
 assert.ok(plansFree[0].broken && plansFree[0].lostA <= best.lostA * 1.02, `${plansFree[0].lostA} vs ${best.lostA}`);
 console.log('ok: chainopt — best', best.plan.map(p => p.joiners?.join('/') + ' ' + JSON.stringify(p.split?.pct)).join(' → '), 'lostA', best.lostA);

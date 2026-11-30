@@ -420,7 +420,7 @@ then split the way battle reports do (`js/casualties.js`, under **Dead and injur
 
 ## Server generation
 **Settings → Server generation** (separate on each page) hides legendary heroes from later generations in every
-hero dropdown and in both joiner pools. Searches also never try them. Epic, rare and custom
+hero dropdown and every joiner pool. Searches also never try them. Epic, rare and custom
 heroes are always shown. A kingshotsim preset isn't offered when one of its leaders is above the
 limit, and every search only uses joiners within it. If a hero you already picked is above the limit, it stays selected and is
 labelled "(Gen N: above server gen)", so nothing changes behind your back.
@@ -448,6 +448,7 @@ first time, to download Tesseract.js and its English data.
   `dropFalseTroops` drops that row unless at least one of its counts or levels was read clearly.
 - Unknown layouts use the old text reader, and every value it finds needs confirming. "Left side
   only" and "right side only" read the whole image and keep one side.
+- **Remove** clears a screenshot and its results, before or after applying. Applied values stay.
 - Each screenshot keeps its own results, because they can be from different battles. You choose
   where each side goes, since the game's left side isn't always the attacker. Stats, counts,
   levels and heroes can be applied separately.
@@ -513,6 +514,12 @@ after adding a hero. Each script explains its setup at the top.
 - Searches with "Use my real army" and the chain optimizer (for new waves) only use troop splits the
   players can actually send. That's an exact check over the per-player caps (`js/army.js`,
   Gale/Hall condition), not just per-type totals.
+- **Joiners → All joiners**: finds the best joiners possible, whoever your players are. It can use
+  every hero whose first skill affects fights (including custom heroes), at level 5, any number of
+  times. The server generation still applies. Troops are a separate choice: turn off "Use my real
+  army" to test any mix. The chain optimizer uses this choice too. With no player limit,
+  "Players join once" makes no difference.
+- **Joiners → Choose heroes**: enter how many players can bring each hero, and its skill level.
 - **Joiners → My rally's / garrison's players**: the search picks one hero per player from the
   heroes they own, at that player's skill level (bipartite matching). If four can't be matched, it
   uses as many as it can.

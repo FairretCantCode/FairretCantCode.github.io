@@ -34,9 +34,14 @@ export function actualArmy(side) {
   const L = armyLimits(side);
   return { limits: L.limits, capacity: L.capacity, cap: L.cap, rows: L.rows };
 }
-// The manual joiner pool, minus heroes above the server generation.
+// The joiner pool when it doesn't come from the players, minus heroes above the server generation.
+// "All joiners" is every hero whose first skill does something, at level 5, with no player limit.
+// Otherwise it's the numbers entered under "Choose heroes".
 export function genPool() {
   const H = heroes();
+  if (job().search.poolSource === 'all') {
+    return Object.keys(H).filter(h => genOk(H[h]) && !isNoop(H[h])).map(hero => ({ hero, count: Infinity, level: 5 }));
+  }
   return Object.entries(job().search.pool)
     .filter(([hero]) => !H[hero] || genOk(H[hero]))
     .map(([hero, p]) => ({ hero, count: +p?.count || 0, level: +p?.level || 5 }));
@@ -128,17 +133,19 @@ export function renderSearch() {
     { open: !done, wide: false, meta: `${fmt(size)} troops` })}
     ${panel(`${mode}.search.joiners`, 'Joiners', `
       <div class="row" style="margin-bottom:10px"><div class="segmented" role="radiogroup" aria-label="Where joiners come from">
-        <label><input type="radio" name="${mode}-poolsrc" data-bind="${mode}.search.poolSource" value="manual" data-rerender-search ${S.poolSource !== 'roster' ? 'checked' : ''}>Choose heroes</label>
+        <label><input type="radio" name="${mode}-poolsrc" data-bind="${mode}.search.poolSource" value="all" data-rerender-search ${S.poolSource === 'all' ? 'checked' : ''}>All joiners</label>
+        <label><input type="radio" name="${mode}-poolsrc" data-bind="${mode}.search.poolSource" value="manual" data-rerender-search ${S.poolSource !== 'roster' && S.poolSource !== 'all' ? 'checked' : ''}>Choose heroes</label>
         <label><input type="radio" name="${mode}-poolsrc" data-bind="${mode}.search.poolSource" value="roster" data-rerender-search ${S.poolSource === 'roster' ? 'checked' : ''}>My ${noun}'s players</label>
       </div>
-      ${help('joiners', `Choose heroes: enter how many players can bring each hero, and the level of its first skill. Use 0 to leave a hero out.\n\nMy ${noun}'s players: each player on "${mineName(mode)}" gets at most one of their own heroes, at their skill level. Set their heroes under Show player details there.`)}</div>
-      ${S.poolSource === 'roster' ? rosterSummary(mode) : `<div class="tablewrap pool"><table class="small">
+      ${help('joiners', `All joiners: finds the best joiners possible, whoever your players are. Any hero can be used more than once, with its first skill at level 5.\n\nChoose heroes: enter how many players can bring each hero, and the level of its first skill. Use 0 to leave a hero out.\n\nMy ${noun}'s players: each player on "${mineName(mode)}" gets at most one of their own heroes, at their skill level. Set their heroes under Show player details there.`)}</div>
+      ${S.poolSource === 'roster' ? rosterSummary(mode) : S.poolSource === 'all' ? `<p class="small">Any of ${poolOn.length} heroes, at skill level 5. Heroes can repeat.</p>
+        ${S.useActual ? `<p class="small muted">Troops still come from "${mineName(mode)}". To test any troop mix, turn off "Use my real army".</p>` : ''}` : `<div class="tablewrap pool"><table class="small">
         <tr><th>Hero</th><th>First skill</th><th class="num">Players</th><th class="num">Level</th></tr>
         ${Object.keys(S.pool).filter(h => H[h] && genOk(H[h])).sort().map(h => `<tr><td>${heroTags([h])}</td><td class="muted">${esc(firstEff(H[h], S.pool[h]?.level ?? 5))}</td>
           <td class="num">${numIn(`${mode}.search.pool.${pathKey(h)}.count`, `style="width:56px" aria-label="${esc(h)} players"`)}</td>
           <td class="num"><select data-bind="${esc(`${mode}.search.pool.${pathKey(h)}.level`)}" data-num aria-label="${esc(h)} skill level">${opts([1, 2, 3, 4, 5].map(l => [l, l]), S.pool[h]?.level ?? 5)}</select></td></tr>`).join('')}
       </table></div>`}`,
-    { open: !done, wide: false, meta: `${S.poolSource === 'roster' ? `${J.mine.joiners.length} players` : `${poolOn.length} heroes`}${+J.maxGen ? ` · up to Gen ${+J.maxGen}` : ''}` })}
+    { open: !done, wide: false, meta: `${S.poolSource === 'roster' ? `${J.mine.joiners.length} players` : `${S.poolSource === 'all' ? 'all ' : ''}${poolOn.length} heroes`}${+J.maxGen ? ` · up to Gen ${+J.maxGen}` : ''}` })}
     <div class="wide" id="search-out"></div>
   </div>`;
   });

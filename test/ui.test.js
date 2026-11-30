@@ -293,6 +293,35 @@ await wait(20);
   assert.deepStrictEqual(side().leaderTroops, { inf: 100, cav: 60, arc: 40 });
   for (const args of [['garrison', 'gone'], ['nope', 'mine'], ['garrison', 'enemy'], ['rally', 'mine']]) assert.strictEqual(G.S.applySidePatch(...args, { troops: { inf: 1 } }), false);
 
+  // Removing a screenshot clears its results but keeps what was applied.
+  const applied = JSON.stringify(side());
+  const buttons = () => G.$$('[data-ocr-remove]').map(b => b.dataset.ocrRemove);
+  assert.deepStrictEqual(buttons(), ['0', '0'], 'one at the top, and one beside the applied message');
+  G.click('[data-ocr-remove="0"]');
+  assert.ok(!G.$('.ocr-file') && !G.$(APPLY) && !buttons().length);
+  G.tab('mine'); G.tab('enemy');
+  assert.ok(!G.$('.ocr-file'), 'it stays removed after a redraw');
+  assert.strictEqual(JSON.stringify(side()), applied);
+
+  // With several, the others keep their own results, even while one is still being read.
+  fire(G.document.body, 'paste', { clipboardData: { files: [image, image, image] } });
+  await until(() => ocr.length === 1, 'first of three');
+  ocr.shift()(report({ stats: { inf: { atk: ok(11) } } }));
+  await until(() => ocr.length === 1, 'second of three');
+  assert.deepStrictEqual(buttons(), ['0']);
+  G.click('[data-ocr-remove="0"]');
+  assert.ok(!G.$('.ocr-file') && G.$('.progress'), 'the rest are still being read');
+  ocr.shift()(report({ stats: { inf: { atk: ok(22) } } }));
+  await until(() => ocr.length === 1, 'third of three');
+  assert.strictEqual(G.$('[data-ocr-field="1.left.stats.inf.atk"]').getAttribute('value'), '22', 'not mixed up with the removed one');
+  ocr.shift()(report({ stats: { inf: { atk: ok(33) } } }));
+  await until(() => G.$('[data-ocr-field="2.left.stats.inf.atk"]'), 'all read');
+  assert.ok(!G.$('[data-ocr-field="0.left.stats.inf.atk"]') && buttons().includes('all'));
+  G.click('[data-ocr-remove="all"]');
+  assert.ok(!G.$('.ocr-file') && !buttons().length);
+  assert.strictEqual(JSON.stringify(side()), applied);
+  clean(G, 'removing screenshots');
+
   // A newer upload in the same panel replaces an older one that finishes later.
   fire(G.document.body, 'paste', { clipboardData: { files: [image] } });
   await until(() => ocr.length === 1, 'older');
@@ -377,6 +406,42 @@ assert.ok(!R.S.setPath('rally.__proto__.polluted', 1) && {}.polluted === undefin
     for (const b of P.$$('.help')) assert.ok(/^Help: ./.test(b.getAttribute('aria-label')) && b.dataset.help.length > 20, t);
   }
   clean(P, 'sections');
+}
+
+// ---------- "All joiners" ignores the entered players, but not the server generation ----------
+{
+  for (const job of ['rally', 'garrison']) {
+    const P = await openPage(`${job}.html`, sharedStorage());
+    const S = P.S.job().search;
+    P.tab('search');
+    assert.strictEqual(S.poolSource, 'manual', 'the default is unchanged');
+    for (const p of Object.values(S.pool)) p.count = 0;
+    S.pool.Saul.count = 1;
+    const before = JSON.stringify(S.pool);
+    S.poolSource = 'all'; S.step = 25;
+    P.tab('search');
+    assert.ok(P.$(`[data-bind="${job}.search.poolSource"][value="all"]`).hasAttribute('checked'));
+    assert.ok(!P.$(`[data-bind="${job}.search.pool.Saul.count"]`), 'no numbers to enter');
+    assert.match(P.$('#tab-search').textContent, /Any of \d+ heroes, at skill level 5/);
+    P.click('[data-act="search"]');
+    await until(() => P.S.session.lastSearch);
+    const L = P.S.session.lastSearch, H = P.S.heroes();
+    assert.ok(L.out.results.length && L.out.results.every(r => r.joiners.length === 4), 'every slot is filled');
+    assert.ok(L.out.results.some(r => new Set(r.joiners).size < 4), 'heroes can repeat');
+    assert.ok(L.out.results.every(r => r.joiners.every(h => H[h])));
+    assert.strictEqual(JSON.stringify(P.S.job().search.pool), before, 'the entered numbers are kept');
+    P.S.job().maxGen = 1;
+    P.tab('search');
+    P.click('[data-act="search"]');
+    await until(() => P.S.session.lastSearch && P.S.session.lastSearch !== L);
+    const used = P.S.session.lastSearch.out.results.flatMap(r => r.joiners);
+    assert.ok(used.length && used.every(h => H[h].rarity !== 'legendary' || (H[h].gen || 0) <= 1), 'the generation limit still applies');
+    if (job === 'rally') {
+      P.tab('chain');
+      assert.match(P.$('#tab-chain').textContent, /Joiners: all \d+ heroes, no player limit, up to Gen 1/);
+    }
+    clean(P, `all joiners, ${job}`);
+  }
 }
 
 // ---------- blocked storage is shown, and the page still works ----------

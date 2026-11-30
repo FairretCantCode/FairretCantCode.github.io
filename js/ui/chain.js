@@ -248,7 +248,7 @@ function chainOptCard() {
   const running = !!session.jobs.chainopt;
   const plans = session.chainPlans;
   return `<div class="card wide">
-    <h2>Plan every wave ${help('planning every wave', `Finds joiners and troop mixes for every wave that break the garrison with the fewest losses. If nothing breaks it, a draw ranks next, then the plan that leaves the fewest troops.\n\nEach wave keeps its own leaders, stats, size and reinforcements. Extra waves use My rally.\n\nJoiners always come from Choose heroes on Find a winning rally, even if that search uses your players: ${pool.length} heroes, ${fmt(pool.reduce((a, p) => a + p.count, 0))} players${+job().maxGen ? `, up to Gen ${+job().maxGen}` : ''}.`)}</h2>
+    <h2>Plan every wave ${help('planning every wave', `Finds joiners and troop mixes for every wave that break the garrison with the fewest losses. If nothing breaks it, a draw ranks next, then the plan that leaves the fewest troops.\n\nEach wave keeps its own leaders, stats, size and reinforcements. Extra waves use My rally.\n\nJoiners come from Find a winning rally. If that search uses your players, this uses its Choose heroes list instead. With All joiners there's no player limit, so it doesn't matter how often players can join.`)}</h2>
     <div class="actionbar" style="margin:8px 0">
       <label>Waves <select data-bind="rally.chainOpt.waves" data-num data-rerender-chain>${opts([1, 2, 3, 4].map(v => [v, v]), o.waves)}</select></label>
       <div class="segmented" role="radiogroup" aria-label="How often each player can join">
@@ -258,6 +258,7 @@ function chainOptCard() {
       <label>Test troop mixes every <select data-bind="rally.chainOpt.step" data-num>${opts([[25, '25%'], [20, '20%'], [10, '10% (slower)']], o.step)}</select></label>
     </div>
     <div class="small muted">${T.map((t, i) => `Wave ${i + 1}: ${esc(trioNames(t.side))} · ${fmt(t.capacity)} troops${presetBadge(t.side)}`).join(' &nbsp;·&nbsp; ')}</div>
+    <div class="small muted">Joiners: ${state.rally.search.poolSource === 'all' ? `all ${pool.length} heroes, no player limit` : `${pool.length} chosen heroes, ${fmt(pool.reduce((a, p) => a + p.count, 0))} players`}${+job().maxGen ? `, up to Gen ${+job().maxGen}` : ''}</div>
     <div class="row" style="margin-top:8px"><button class="primary" data-act="optchain" ${running ? 'disabled' : ''}>Plan ${+o.waves || 1} wave${+o.waves > 1 ? 's' : ''}</button>
       <button class="ghost" data-act="cancelopt" ${running ? '' : 'hidden'}>Cancel</button></div>
     <div class="progress" id="co-prog" ${running ? '' : 'hidden'}><div></div></div>

@@ -25,6 +25,7 @@ const ui = createOcrUI({
   getHeroes: heroes,
   getDestinations: () => listSides().map(s => ({ id: toId(s), label: s.label })),
   resolveLevel,
+  onEmpty: id => { const el = panels.get(id); if (el) $('[data-drop]', el)?.focus(); },
   onApply(id, patch) {
     const { mode, sideId } = fromId(id);
     const done = changeSide(mode, sideId, side => applyPatch(side, patch, { heroes: heroes(), resolveLevel }), { epoch: panelEpoch });

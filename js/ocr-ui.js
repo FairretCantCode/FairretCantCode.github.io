@@ -8,6 +8,7 @@
 //     getDestinations,           // () => [{id, label}, ...], read every time, so the list can change
 //     resolveLevel,              // resolveLevel from db.js, or null (levels are then info only)
 //     onApply(id, patch),        // writes the patch (see applyPatch) -> {applied, skipped}
+//     onEmpty(panel),            // optional: the user removed the last screenshot
 //   });
 //   ui.start(panel, files, crop) // reads files for a panel. A newer upload replaces an older one
 //   ui.mount(panel, element)     // shows that panel's results. Call it after every re-render
@@ -56,7 +57,7 @@ export function parseEdit(path, text) {
   return undefined;
 }
 
-export function createOcrUI({ esc, help = () => '', getHeroes, getDestinations, resolveLevel = null, onApply }) {
+export function createOcrUI({ esc, help = () => '', getHeroes, getDestinations, resolveLevel = null, onApply, onEmpty }) {
   const jobs = {}, mounted = {}, listeners = new WeakMap();
   loadCSS();
 
@@ -65,13 +66,15 @@ export function createOcrUI({ esc, help = () => '', getHeroes, getDestinations, 
     if (!el?.isConnected) return;
     const job = jobs[key];
     if (!job) { el.innerHTML = ''; return; }
+    const shownFiles = job.items.filter(it => it.error || it.sides).length;
     el.innerHTML = `${job.running ? `<div class="small muted">Reading screenshot ${job.at + 1} of ${job.items.length}…</div><div class="progress"><div style="width:${progressOf(job)}%"></div></div>` : ''}
+      ${shownFiles > 1 ? '<div class="row"><span class="spacer"></span><button type="button" class="ghost" data-ocr-remove="all" title="Values you applied stay in your setup">Remove all</button></div>' : ''}
       ${job.items.map((it, i) => (it.error || it.sides ? fileView(it, i, job.items.length) : '')).join('')}`;
   }
   const progressOf = (job) => Math.round((job.at + job.progress) / Math.max(1, job.items.length) * 100);
 
   function fileView(it, i, total) {
-    const head = `<div class="row ocr-head"><img class="ocr-thumb" src="${esc(it.url)}" alt="Screenshot ${i + 1}"><h3>Screenshot ${i + 1}${total > 1 ? ` of ${total}` : ''}</h3></div>`;
+    const head = `<div class="row ocr-head"><img class="ocr-thumb" src="${esc(it.url)}" alt="Screenshot ${i + 1}"><h3>Screenshot ${i + 1}${total > 1 ? ` of ${total}` : ''}</h3><span class="spacer"></span><button type="button" class="ghost" data-ocr-remove="${i}" aria-label="Remove screenshot ${i + 1}" title="Values you applied stay in your setup">Remove</button></div>`;
     if (it.error) return `<div class="ocr-file">${head}<p class="danger small">${esc(it.error)}</p></div>`;
     const found = Object.entries(it.found).filter(([, v]) => v).map(([k]) => ({ stats: 'stats', troops: 'troops', heroes: 'heroes' })[k]);
     return `<div class="ocr-file">${head}
@@ -117,7 +120,8 @@ export function createOcrUI({ esc, help = () => '', getHeroes, getDestinations, 
       ${has.level && s.parts.level && resolveLevel ? '<p class="note warnbox">Average levels replace this setup\'s tiers, including each player\'s own. A type with an unknown badge is skipped.</p>' : ''}
       <div class="row"><label>To <select data-ocr-dest="${id}">${options([['', 'choose…'], ...getDestinations().map(d => [d.id, d.label])], s.dest)}</select></label>
         <button type="button" class="primary" data-ocr-apply="${id}" ${getDestinations().some(d => d.id === s.dest) ? '' : 'disabled'}>Apply</button></div>
-      ${s.result ? `<p class="small" role="status">${esc(s.result)}</p>` : ''}</div>`;
+      ${s.result ? `<p class="small" role="status">${esc(s.result)}</p>` : ''}
+      ${s.result && s.applied ? `<button type="button" data-ocr-remove="${id.split('.')[0]}" title="Removes the results for both sides. Values you applied stay in your setup.">Remove screenshot</button>` : ''}</div>`;
   }
 
   function heroView(h, type, id, name, heroes) {
@@ -180,6 +184,8 @@ export function createOcrUI({ esc, help = () => '', getHeroes, getDestinations, 
   function onClick(key, e) {
     const list = e.target.closest('[data-ocr-todo]');
     if (list) { const hit = locate(key, `${list.dataset.ocrTodo}.x`); if (hit) hit.s.todoOpen = !hit.s.todoOpen; return; } // stays open after a redraw
+    const gone = e.target.closest('[data-ocr-remove]');
+    if (gone) { remove(key, gone.dataset.ocrRemove); return; }
     const b = e.target.closest('[data-ocr-apply]');
     if (!b) return;
     const s = locate(key, b.dataset.ocrApply)?.s;
@@ -187,14 +193,33 @@ export function createOcrUI({ esc, help = () => '', getHeroes, getDestinations, 
     const dest = getDestinations().find(d => d.id === s.dest);
     if (!dest) { s.dest = ''; s.result = 'That destination no longer exists. Choose another one.'; draw(key); return; }
     if (mounted[key].querySelector(`[data-ocr-field^="${b.dataset.ocrApply}."].bad`)) { s.result = 'Fix the values outlined in red first.'; mounted[key].querySelector('[aria-invalid]')?.focus(); return; }
+    s.applied = false;
     const parts = { ...s.parts };
     if (!resolveLevel) parts.level = false;
     const patch = buildPatch(s.draft, parts, getHeroes());
     if (!Object.keys(patch).length) { s.result = 'Nothing to apply. Tick at least one part, and fill in or confirm its values.'; draw(key); return; }
     const { applied, skipped } = onApply(dest.id, patch) || { applied: [], skipped: [] };
     const to = dest.label;
+    s.applied = applied.length > 0;
     s.result = [applied.length ? `Applied to ${to}: ${applied.join(', ')}.` : `Nothing was changed in ${to}.`, skipped.length ? `Not applied or needs checking: ${skipped.join('; ')}.` : ''].filter(Boolean).join(' ');
     draw(key);
+  }
+
+  // Removes one screenshot's results, or 'all' of them. Applied values aren't touched. A removed
+  // screenshot keeps its place in the list, so the others' numbers (and any still being read)
+  // don't change. Removing all of them also stops the reading.
+  function remove(key, which) {
+    const job = jobs[key];
+    if (!job) return;
+    for (const it of which === 'all' ? job.items : [job.items[+which]]) {
+      if (!it) continue;
+      URL.revokeObjectURL(it.url);
+      Object.assign(it, { removed: true, sides: null, found: null, warnings: null, error: '' });
+    }
+    if (which === 'all' || job.items.every(it => it.removed)) delete jobs[key];
+    draw(key);
+    if (jobs[key]) mounted[key]?.querySelector('[data-ocr-remove]')?.focus();
+    else onEmpty?.(key);
   }
 
   function mount(key, el) {
@@ -246,7 +271,7 @@ export function createOcrUI({ esc, help = () => '', getHeroes, getDestinations, 
         }
       });
     } catch (e) {
-      if (jobs[key] === job && !(e instanceof Stale)) for (const it of job.items) if (!it.sides) it.error ||= `Couldn't start the reader: ${e?.message || e}`;
+      if (jobs[key] === job && !(e instanceof Stale)) for (const it of job.items) if (!it.sides && !it.removed) it.error ||= `Couldn't start the reader: ${e?.message || e}`;
     }
     if (jobs[key] === job) { job.running = false; draw(key); }
   }
