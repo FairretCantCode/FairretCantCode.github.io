@@ -201,7 +201,9 @@ export function createOcrUI({ esc, help = () => '', getHeroes, getDestinations, 
     const { applied, skipped } = onApply(dest.id, patch) || { applied: [], skipped: [] };
     const to = dest.label;
     s.applied = applied.length > 0;
-    s.result = [applied.length ? `Applied to ${to}: ${applied.join(', ')}.` : `Nothing was changed in ${to}.`, skipped.length ? `Not applied or needs checking: ${skipped.join('; ')}.` : ''].filter(Boolean).join(' ');
+    // Otherwise the old tiers stay, and nothing says why.
+    const noLevels = resolveLevel && !parts.level && availableParts(s.draft).level;
+    s.result = [applied.length ? `Applied to ${to}: ${applied.join(', ')}.` : `Nothing was changed in ${to}.`, skipped.length ? `Not applied or needs checking: ${skipped.join('; ')}.` : '', noLevels ? 'Troop tiers weren\'t changed, because Average levels isn\'t ticked.' : ''].filter(Boolean).join(' ');
     draw(key);
   }
 
@@ -261,7 +263,7 @@ export function createOcrUI({ esc, help = () => '', getHeroes, getDestinations, 
             live();
             Object.assign(job.items[i], {
               found: r.found, warnings: r.warnings,
-              sides: Object.fromEntries(Object.entries(r.sides).map(([name, s]) => [name, { draft: makeDraft(s), dest: '', result: '', parts: { stats: true, troops: true, level: false, heroes: true } }])),
+              sides: Object.fromEntries(Object.entries(r.sides).map(([name, s]) => [name, { draft: makeDraft(s), dest: '', result: '', parts: { stats: true, troops: true, level: true, heroes: true } }])),
             });
           } catch (e) {
             if (e instanceof Stale) throw e;

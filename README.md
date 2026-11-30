@@ -480,7 +480,8 @@ first time, to download Tesseract.js and its English data.
 
 **Troop levels and TrueGold:** a level such as 8.4 is shown as an average, not a troop tier
 (`T10.1`–`T10.5` are something else). "No badge", "badge not readable" and "badge number" are kept
-apart. Levels aren't ticked by default. Applying one sets that type's default tier to the average
+apart. **Average levels** is ticked by default. If it's unticked, the result says the tiers weren't
+changed. Applying a level sets that type's default tier to the average
 and clears its per-player tiers, which would otherwise override it. A type whose badge is unknown
 isn't applied. Changes go through `changeSide()` in `js/state.js`.
 

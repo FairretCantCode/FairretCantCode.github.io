@@ -258,7 +258,18 @@ await wait(20);
   const side = () => G.S.job().threats.find(t => t.id === 't2').side;
   Object.assign(side(), { statMode: 'build', leaderPreset: 'offense', widgetInReport: true, leaderTiers: { inf: 'T9', arc: 'T9' }, extra: { keep: 1 } });
   const old = { def: side().stats.inf.def, tier: side().tiers.arc, hero: side().leaders.arc.hero };
-  G.set('[data-ocr-part="0.left.level"]', true);
+  // Levels are applied by default. With them unticked, the tiers stay the same and the result says so.
+  const LEVELS = '[data-ocr-part="0.left.level"]';
+  assert.ok(G.$(LEVELS).hasAttribute('checked') && G.$$('.ocr-side .warnbox').some(w => /Average levels replace/.test(w.textContent)));
+  const tiersBefore = JSON.stringify([side().tiers, side().leaderTiers]);
+  G.set('[data-ocr-dest="0.left"]', 'garrison:t2');
+  G.set(LEVELS, false);
+  await wait(5);
+  G.click(APPLY);
+  assert.strictEqual(JSON.stringify([side().tiers, side().leaderTiers]), tiersBefore);
+  assert.match(G.$('.ocr-side [role="status"]').textContent, /Troop tiers weren't changed, because Average levels isn't ticked/);
+  Object.assign(side(), { statMode: 'build', leaderPreset: 'offense' });
+  G.set(LEVELS, true);
   G.set('[data-ocr-dest="0.left"]', 'garrison:t2');
   await wait(5);
   G.click(APPLY);
@@ -270,6 +281,12 @@ await wait(20);
   assert.strictEqual(side().leaders.arc.hero, old.hero, 'an unknown hero changes nothing');
   assert.deepStrictEqual([side().statMode, side().leaderPreset, side().widgetInReport, side().extra], ['report', 'none', true, { keep: 1 }]);
   assert.match(G.$('#tab-enemy').textContent, /Applied to [\s\S]*Not applied or needs checking: Archer level/);
+  assert.ok(!/weren't changed/.test(G.$('.ocr-side [role="status"]').textContent));
+  // The tier menus show the imported levels.
+  for (const [t, level] of [['inf', '8.4'], ['cav', '10']]) {
+    const box = G.$(`[data-tierpick="garrison.threats.1.side.tiers.${t}"]`);
+    assert.strictEqual(box.querySelector('[data-part="level"]').getAttribute('value'), level, t);
+  }
   assert.strictEqual(JSON.stringify(G.S.job().threats[0]), t1Before);
   // changeSide works on a copy: an error changes nothing, the role can't change, and stale work or
   // the other page's sides are refused.
