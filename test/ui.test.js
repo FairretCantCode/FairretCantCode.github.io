@@ -195,7 +195,7 @@ await wait(20);
   R.click('[data-act="addwave"]'); R.click('[data-act="dupwave"][data-i="2"]'); R.click('[data-act="upwave"][data-i="3"]');
   R.click('[data-act="updwave"][data-i="2"]'); R.click('[data-act="rmwave"][data-i="3"]'); R.click('[data-act="rmwave"][data-i="2"]');
   assert.strictEqual(rallies().length, 2);
-  assert.match(R.$('#chain-out').textContent, /Chance to break it with a clean win/);
+  assert.match(R.$('#chain-out').textContent, /Chance to break it/);
   R.set('[data-bind="rally.chainOpt.step"]', '25');
   R.set('[data-bind="rally.chainOpt.shared"][value=""]', '');
   assert.strictEqual(R.S.job().chainOpt.shared, false);
@@ -338,6 +338,46 @@ await wait(20);
 }
 assert.strictEqual(storage.map.get(V1_KEY), V1, 'the old save was never written to');
 assert.ok(!R.S.setPath('rally.__proto__.polluted', 1) && {}.polluted === undefined);
+
+// ---------- warnings stay visible, and sections and settings behave ----------
+{
+  const P = await openPage('rally.html', sharedStorage());
+  const visible = re => P.$$('.warnbox').some(w => re.test(w.textContent) && !w.closest('details'));
+  P.tab('mine');
+  P.set('[data-bind="rally.mine.leaders.inf.widget"]', '4');
+  assert.ok(visible(/may be counted twice/), 'the widget warning is never in a closed section');
+  P.set('[data-bind="rally.mine.widgetInReport"]', true);
+  assert.ok(visible(/may be too weak/));
+  P.set('[data-bind="rally.mine.widgetInReport"]', false);
+  P.set('[data-bind="rally.mine.leaders.inf.widget"]', '0');
+  assert.ok(!P.$('[data-bind="rally.mine.widgetInReport"]'), 'the choice is only shown when it matters');
+  P.set('[data-bind="rally.mine.cap"]', '1K');
+  P.tab('sim');
+  assert.ok(visible(/over the capacity and don't fight/));
+  // A player's own tier changes results, so it's shown even when player details are hidden.
+  P.tab('mine');
+  P.click('[data-act="addjoiner"]');
+  assert.ok(!P.$('[data-tierpick="rally.mine.joiners.0.tiers.inf"]'));
+  P.S.job().mine.joiners[0].tiers = { inf: 'T9' };
+  P.tab('mine');
+  assert.ok(P.$('[data-tierpick="rally.mine.joiners.0.tiers.inf"]'));
+  // Sections stay as the user left them when the tab is redrawn.
+  const skill = () => P.$('[data-panel="rally.mine.skillmod"]');
+  assert.ok(!skill().hasAttribute('open'));
+  fire(skill().querySelector('h2'), 'click');
+  P.set('[data-bind="rally.mine.leaders.inf.lv.0"]', '3');
+  assert.ok(skill().hasAttribute('open'));
+  // Settings are in a menu, so any that change results are also shown next to it.
+  assert.strictEqual(P.$('#active-settings').textContent, '');
+  for (const [id, v] of [['#opt-gen', '2'], ['#opt-tiermode', 'weak']]) { const el = P.$(id); el.value = v; fire(el, 'change'); }
+  assert.match(P.$('#active-settings').textContent, /Up to Gen 2.*Weakest tier first/);
+  // Every help button has a name and some text.
+  for (const t of ['enemy', 'mine', 'sim', 'search', 'chain', 'db']) {
+    P.tab(t);
+    for (const b of P.$$('.help')) assert.ok(/^Help: ./.test(b.getAttribute('aria-label')) && b.dataset.help.length > 20, t);
+  }
+  clean(P, 'sections');
+}
 
 // ---------- blocked storage is shown, and the page still works ----------
 {

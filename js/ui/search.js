@@ -16,7 +16,7 @@ import { presetAllowed, presetGen, presetWarning, trioAllowed, PRESET_IDS, prese
 import { state, save, job, session, heroes, simOpts, pathKey, setSide, syncRatio, startJob, endJob, cancelJob } from '../state.js';
 import {
   $, fmt, pct, esc, sum, tname, numIn, opts, splitBar, typeTroops, firstEff, genOk, heroTags, trioNames,
-  keepFocus, registerActions, toast,
+  help, panel, keepOpen, keepFocus, registerActions, toast,
 } from './dom.js';
 import { outcomeBadge } from './simulate.js';
 import { warnBox } from './side.js';
@@ -68,10 +68,10 @@ function buildScenario(mode, H) {
     return { scenario: wavesScenario(W, chainCap(G.mine), o), label: `${waves.length} wave${waves.length > 1 ? 's' : ''} in order`, warnings: warn(waves.map(w => [w.name, w.side, 'rally'])) };
   }
   const list = kind === 'single' ? G.threats.filter(t => t.id === G.search.single) : G.threats.filter(t => t.on);
-  if (!list.length) return { error: 'Tick at least one incoming rally' };
+  if (!list.length) return { error: 'Include at least one incoming rally' };
   const threats = list.map(t => ({ name: t.name || 'Unnamed rally', weight: t.weight, P: prepareSide(fightSide(t.side, 'rally'), H) }));
   const empty = threats.find(t => !sum(t.P.troops));
-  if (empty) return { error: `Give "${empty.name}" some troops first, or untick it` };
+  if (empty) return { error: `Give "${empty.name}" some troops first, or don't include it` };
   return { scenario: threatScenario(threats, o), label: list.length > 1 ? `${list.length} possible rallies` : threats[0].name, warnings: warn(list.map(t => [t.name, t.side, 'rally'])) };
 }
 const warn = list => list.map(([name, side, role]) => [name, presetWarning(side, role)]).filter(([, w]) => w).map(([name, w]) => `${name}: ${w}`);
@@ -96,53 +96,50 @@ export function renderSearch() {
   const noun = garrison ? 'garrison' : 'rally';
   const currentWarning = presetWarning(J.mine, roleOf(mode));
   keepFocus(() => {
+    const poolOn = genPool().filter(x => x.count > 0);
+    const done = !!currentResult(); // once there are results, the options fold away unless opened
+    const size = S.useActual ? actual.capacity : +S.capacity || sum(n) || 100000;
     $('#tab-search').innerHTML = `
   <div class="grid">
     ${!garrison && target ? `<div class="card wide highlight">
-      <div class="row"><b class="t-cav">Target: ${esc(target.label)}</b>
-        <span class="mono small">${fmt(sum(target.troops))} troops · ${typeTroops(target.troops)}</span>
-        <span class="spacer"></span><button class="ghost small" data-act="cleartarget">Use the full garrison instead</button></div>
-      <p class="small muted" style="margin:6px 0 0">Same stats and skills as the target garrison, with only the troops left after the earlier wave(s). "+ Wave" on a result adds it to the chain.</p>
+      <div class="row"><span>Target: <b>${esc(target.label)}</b></span>
+        <span class="mono small">${typeTroops(target.troops)}</span>
+        <span class="spacer"></span><button class="ghost" data-act="cleartarget">Use the full garrison</button></div>
     </div>` : ''}
-    ${garrison ? goalCard(J) : ''}
-    <div class="card">
-      <h2>${garrison ? 'Garrison' : 'Rally'} to build</h2>
-      <p class="small muted">Uses the account stats, tiers and leaders from "${mineName(mode)}". A joiner's own stats and gear never count, only their first skill and their troops.</p>
-      <label class="chk"><input type="checkbox" data-bind="${mode}.search.useActual" data-rerender-search ${S.useActual ? 'checked' : ''}> Use the real army: each player's availability on "${mineName(mode)}" (max per type and march size, or what they send now), up to its capacity</label>
-      <div class="tablewrap"><table>
-        ${S.useActual ? `<tr><td>${garrison ? 'Garrison' : 'Rally'} size</td><td class="mono">${fmt(actual.capacity)}${actual.cap !== Infinity ? ` <span class="muted small">(cap ${fmt(actual.cap)})</span>` : ''}</td></tr>
-          ${TYPES.map(t => `<tr><td>${tname(t)} available</td><td class="mono">${fmt(actual.limits[t])}</td></tr>`).join('')}`
-    : `<tr><td>${garrison ? 'Garrison' : 'Rally'} size (troops)</td><td>${numIn(`${mode}.search.capacity`, `placeholder="${sum(n) || 100000}"`)}</td></tr>
-          ${TYPES.map(t => `<tr><td>Max ${tname(t)} available</td><td>${numIn(`${mode}.search.limits.${t}`, 'placeholder="no limit"')}</td></tr>`).join('')}`}
-        <tr><td>Troop split step</td><td><select data-bind="${mode}.search.step" data-num>${opts([[5, '5% (slower)'], [10, '10%'], [20, '20%'], [25, '25%']], S.step)}</select></td></tr>
-      </table></div>
-      <h3 style="margin-top:12px">Leader trios to try</h3>
-      ${trioChoices(mode).map(c => `<label class="chk block"${c.ok ? '' : ` title="${esc(c.why)}"`}><input type="checkbox" data-bind="${mode}.search.presets.${c.id}" ${S.presets[c.id] && c.ok ? 'checked' : ''} ${c.ok ? '' : 'disabled'}> <span class="${c.ok ? '' : 'muted'}">${esc(c.label)}${c.ok ? '' : ` (${esc(c.why)})`}</span></label>`).join('')}
-      ${currentWarning ? warnBox(`Your trio isn't searched. ${currentWarning}`) : ''}
-      <p class="small muted">Only the ${garrison ? 'Defensive' : 'Offensive'} preset is offered here: the other one includes widget skills that don't work for ${garrison ? 'defenders' : 'attackers'}. To try that trio, pick its heroes on "${mineName(mode)}".</p>
-    </div>
-    <div class="card">
-      <h2>Joiners you can call in</h2>
-      ${+job().maxGen ? `<p class="small t-cav">Server gen ${+job().maxGen}: later-generation heroes are hidden and not searched.</p>` : ''}
-      <div class="row small" style="margin-bottom:6px">
-        <label class="chk"><input type="radio" name="${mode}-poolsrc" data-bind="${mode}.search.poolSource" value="manual" data-rerender-search ${S.poolSource !== 'roster' ? 'checked' : ''}> Manual pool</label>
-        <label class="chk"><input type="radio" name="${mode}-poolsrc" data-bind="${mode}.search.poolSource" value="roster" data-rerender-search ${S.poolSource === 'roster' ? 'checked' : ''}> My ${noun}'s joiners (heroes each one owns, one hero per player)</label>
-      </div>
-      ${S.poolSource === 'roster' ? rosterSummary(mode) : `<p class="small muted">How many players can join with each first hero, and their skill level. Set 0 to leave one out.</p>
-      <div class="tablewrap pool"><table class="small">
-        <tr><th>Hero</th><th>Skill</th><th class="num">Players</th><th class="num">Lvl</th></tr>
-        ${Object.keys(S.pool).filter(h => H[h] && genOk(H[h])).sort().map(h => `<tr><td>${heroTags([h])}</td><td class="muted">${esc(firstEff(H[h], S.pool[h]?.level ?? 5))}</td>
-          <td class="num">${numIn(`${mode}.search.pool.${pathKey(h)}.count`, `style="width:56px" aria-label="${esc(h)} players"`)}</td>
-          <td class="num"><select data-bind="${esc(`${mode}.search.pool.${pathKey(h)}.level`)}" data-num aria-label="${esc(h)} skill level">${opts([1, 2, 3, 4, 5].map(l => [l, l]), S.pool[h]?.level ?? 5)}</select></td></tr>`).join('')}
-      </table></div>`}
-    </div>
     <div class="card wide">
-      <div class="row"><button class="primary" data-act="search" ${running ? 'disabled' : ''}>${garrison ? 'Find a winning garrison' : 'Find a winning rally'}</button>
+      ${garrison ? goalPicker(J) : ''}
+      <div class="actionbar"><button class="primary big" data-act="search" ${running ? 'disabled' : ''}>${garrison ? 'Find a winning garrison' : 'Find a winning rally'}</button>
         <button class="ghost" data-act="cancelsearch" ${running ? '' : 'hidden'}>Cancel</button>
         <span class="small muted" id="search-info" role="status"></span></div>
       <div class="progress" id="search-prog" ${running ? '' : 'hidden'}><div></div></div>
-      <div id="search-out"></div>
+      ${currentWarning ? warnBox(`Your trio isn't searched. ${currentWarning}`) : ''}
     </div>
+    ${panel(`${mode}.search.army`, 'Army and leaders', `
+      <label class="chk block"><input type="checkbox" data-bind="${mode}.search.useActual" data-rerender-search ${S.useActual ? 'checked' : ''}> <span>Use my real army ${help('using your real army', `Uses what each player on "${mineName(mode)}" can send, up to the capacity. To set their limits, choose Show player details there.\n\nStats, tiers and leaders also come from that tab.`)}</span></label>
+      <div class="tablewrap"><table>
+        ${S.useActual ? `<tr><td>Size</td><td class="mono">${fmt(actual.capacity)}</td></tr>
+          <tr><td>Available</td><td class="mono">${typeTroops(actual.limits)}</td></tr>`
+    : `<tr><td>Size</td><td>${numIn(`${mode}.search.capacity`, `placeholder="${sum(n) || 100000}"`)}</td></tr>
+          ${TYPES.map(t => `<tr><td>Most ${tname(t)}</td><td>${numIn(`${mode}.search.limits.${t}`, 'placeholder="no limit"')}</td></tr>`).join('')}`}
+        <tr><td>Test troop mixes every</td><td><select data-bind="${mode}.search.step" data-num aria-label="Troop mix step">${opts([[5, '5% (slower)'], [10, '10%'], [20, '20%'], [25, '25%']], S.step)}</select></td></tr>
+      </table></div>
+      <h3 style="margin-top:14px">Leaders to try ${help('leaders to try', `Only the ${garrison ? 'Defensive' : 'Offensive'} preset works here, because the other includes widget skills for the opposite role. To try other heroes, choose them on "${mineName(mode)}".`)}</h3>
+      ${trioChoices(mode).map(c => `<label class="chk block"${c.ok ? '' : ` title="${esc(c.why)}"`}><input type="checkbox" data-bind="${mode}.search.presets.${c.id}" ${S.presets[c.id] && c.ok ? 'checked' : ''} ${c.ok ? '' : 'disabled'}> <span class="${c.ok ? '' : 'muted'}">${esc(c.label)}${c.ok ? '' : ` (${esc(c.why)})`}</span></label>`).join('')}`,
+    { open: !done, wide: false, meta: `${fmt(size)} troops` })}
+    ${panel(`${mode}.search.joiners`, 'Joiners', `
+      <div class="row" style="margin-bottom:10px"><div class="segmented" role="radiogroup" aria-label="Where joiners come from">
+        <label><input type="radio" name="${mode}-poolsrc" data-bind="${mode}.search.poolSource" value="manual" data-rerender-search ${S.poolSource !== 'roster' ? 'checked' : ''}>Choose heroes</label>
+        <label><input type="radio" name="${mode}-poolsrc" data-bind="${mode}.search.poolSource" value="roster" data-rerender-search ${S.poolSource === 'roster' ? 'checked' : ''}>My ${noun}'s players</label>
+      </div>
+      ${help('joiners', `Choose heroes: enter how many players can bring each hero, and the level of its first skill. Use 0 to leave a hero out.\n\nMy ${noun}'s players: each player on "${mineName(mode)}" gets at most one of their own heroes, at their skill level. Set their heroes under Show player details there.`)}</div>
+      ${S.poolSource === 'roster' ? rosterSummary(mode) : `<div class="tablewrap pool"><table class="small">
+        <tr><th>Hero</th><th>First skill</th><th class="num">Players</th><th class="num">Level</th></tr>
+        ${Object.keys(S.pool).filter(h => H[h] && genOk(H[h])).sort().map(h => `<tr><td>${heroTags([h])}</td><td class="muted">${esc(firstEff(H[h], S.pool[h]?.level ?? 5))}</td>
+          <td class="num">${numIn(`${mode}.search.pool.${pathKey(h)}.count`, `style="width:56px" aria-label="${esc(h)} players"`)}</td>
+          <td class="num"><select data-bind="${esc(`${mode}.search.pool.${pathKey(h)}.level`)}" data-num aria-label="${esc(h)} skill level">${opts([1, 2, 3, 4, 5].map(l => [l, l]), S.pool[h]?.level ?? 5)}</select></td></tr>`).join('')}
+      </table></div>`}`,
+    { open: !done, wide: false, meta: `${S.poolSource === 'roster' ? `${J.mine.joiners.length} players` : `${poolOn.length} heroes`}${+J.maxGen ? ` · up to Gen ${+J.maxGen}` : ''}` })}
+    <div class="wide" id="search-out"></div>
   </div>`;
   });
   paintProgress(session.jobs.search, 'search-prog');
@@ -154,27 +151,28 @@ export function paintProgress(token, id) {
   if (bar) bar.style.width = `${token.progress * 100}%`;
 }
 
-function goalCard(J) {
-  const S = J.search;
-  const on = J.threats.filter(t => t.on);
-  const radio = (v, text) => `<label class="chk block"><input type="radio" name="garrison-goal" data-bind="garrison.search.objective" value="${v}" data-rerender-search ${S.objective === v ? 'checked' : ''}> <span>${text}</span></label>`;
-  return `<div class="card wide">
-      <h2>What should it hold against?</h2>
-      ${radio('list', `<b>All ticked rallies</b> (${on.length}: ${esc(on.map(t => t.name).join(', ')) || 'none'}). It isn't known which one will come, and each hits the full garrison. The worst case counts first, then the average.`)}
-      ${radio('single', '<b>One rally</b>')}
-      ${S.objective === 'single' ? `<div class="indent"><select data-bind="garrison.search.single" data-rerender-search aria-label="Rally to hold against">${opts(J.threats.map(t => [t.id, t.name || 'Unnamed rally']), S.single)}</select></div>` : ''}
-      ${radio('waves', `<b>Successive rallies</b> (${J.chain.waves.length} wave${J.chain.waves.length === 1 ? '' : 's'} from "Hold successive rallies"). Survivors carry over to the next wave, plus any reinforcements.`)}
-    </div>`;
+function goalPicker(J) {
+  const S = J.search, on = J.threats.filter(t => t.on), n = J.chain.waves.length;
+  const radio = (v, text) => `<label><input type="radio" name="garrison-goal" data-bind="garrison.search.objective" value="${v}" data-rerender-search ${S.objective === v ? 'checked' : ''}>${text}</label>`;
+  const chosen = {
+    list: `<span class="muted">${esc(on.map(t => t.name).join(', ')) || 'No rallies included'}</span>`,
+    single: `<select data-bind="garrison.search.single" data-rerender-search aria-label="Rally to hold against">${opts(J.threats.map(t => [t.id, t.name || 'Unnamed rally']), S.single)}</select>`,
+    waves: `<span class="muted">${n ? `${n} wave${n === 1 ? '' : 's'} from "Hold successive rallies"` : 'No waves yet'}</span>`,
+  }[S.objective];
+  return `<div class="actionbar" style="margin-bottom:14px"><h2>Hold against</h2>
+      <div class="segmented" role="radiogroup" aria-label="Hold against">${radio('list', 'Any included rally')}${radio('single', 'One rally')}${radio('waves', 'Rallies in a row')}</div>
+      ${help('what to hold against', 'Any included rally: one of them will come, but you don\'t know which. Each fights your full garrison. Holding against all of them matters most, then holding against as many as possible.\n\nRallies in a row: they come one after another, and your survivors carry over.')}
+      ${chosen || ''}</div>`;
 }
 
 function rosterSummary(mode) {
   const list = job().mine.joiners;
-  if (!list.length) return `<p class="small muted">No joiners on "${mineName(mode)}" yet.</p>`;
-  return `<p class="small muted">Each joiner can be given any hero they own (set under <b>Availability</b> on "${mineName(mode)}", or their picked hero), at their own skill level. Nobody is given two heroes.</p>
-    <div class="tablewrap"><table class="small">${list.map((j, i) => `<tr><td>${esc(j.player || 'Joiner ' + (i + 1))}</td><td>lvl ${esc(j.level)}</td><td>${heroTags(ownedHeroes(j))}</td></tr>`).join('')}</table></div>`;
+  if (!list.length) return `<p class="empty">No joiners on "${mineName(mode)}" yet.</p>`;
+  return `<div class="tablewrap"><table class="small">${list.map((j, i) => `<tr><td>${esc(j.player || 'Joiner ' + (i + 1))}</td><td>lvl ${esc(j.level)}</td><td>${heroTags(ownedHeroes(j))}</td></tr>`).join('')}</table></div>`;
 }
 
 // ---------- running ----------
+let searchCount = 0; // tells one search's open rows from the next one's
 async function runSearch() {
   const mode = state.mode, J = job(), S = J.search;
   if (session.jobs.search) return;
@@ -190,9 +188,9 @@ async function runSearch() {
   const useActual = !!S.useActual, roster = S.poolSource === 'roster';
   const capacity = useActual ? army.capacity : (+S.capacity || sum(sideTroops(side)) || 100000);
   const limits = useActual ? army.limits : clone(S.limits);
-  if (!(capacity > 0)) { toast(`Add troops on "${mineName(mode)}", or untick "Use the real army"`); return; }
+  if (!(capacity > 0)) { toast(`Add troops on "${mineName(mode)}", or turn off "Use my real army"`); return; }
   const pool = roster ? rosterPoolByLevel(side.joiners).filter(p => !H[p.hero] || genOk(H[p.hero])) : genPool();
-  if (roster && !pool.length) { toast('No joiner has a usable hero: pick heroes, or tick "heroes they can bring" under Availability'); return; }
+  if (roster && !pool.length) { toast('No joiner has a usable hero: pick heroes, or choose the heroes they can bring under Show player details'); return; }
   const signature = inputSignature(mode);
 
   const token = startJob('search');
@@ -212,7 +210,7 @@ async function runSearch() {
     });
     if (!token.alive()) return;
     session.lastSearch = {
-      mode, role, out, side, rows: army.rows, roster, useActual, capacity, signature,
+      id: ++searchCount, mode, role, out, side, rows: army.rows, roster, useActual, capacity, signature,
       scenario: built.scenario, label: built.label, warnings: built.warnings, heroes: H,
       seconds: (performance.now() - t0) / 1000,
     };
@@ -277,9 +275,9 @@ const COLUMNS = {
     ['Rounds', '', (L, x) => x.r.rounds],
   ],
   threats: [
-    ['Worst attacker', 'The hardest attacker for this garrison (expected value)', (L, x) => esc(L.scenario.threats[x.summary.worst].name)],
-    ['Troops left', 'Against the worst attacker (expected value)', (L, x) => { const v = fightView(x.r, 'garrison'); return `${fmt(v.ownLeft)} <div class="small muted">${pct(v.ownLeft / v.ownStart)}</div>`; }],
-    ['Attacker losses', 'In the fight with the worst attacker (expected value)', (L, x) => { const v = fightView(x.r, 'garrison'); return `${fmt(v.foeLost)} <div class="small muted">${fmt(v.foeLeft)} left</div>`; }],
+    ['Worst attacker', 'The hardest attacker for this garrison (average fight)', (L, x) => esc(L.scenario.threats[x.summary.worst].name)],
+    ['Troops left', 'Against the worst attacker (average fight)', (L, x) => { const v = fightView(x.r, 'garrison'); return `${fmt(v.ownLeft)} <div class="small muted">${pct(v.ownLeft / v.ownStart)}</div>`; }],
+    ['Attacker losses', 'In the fight with the worst attacker (average fight)', (L, x) => { const v = fightView(x.r, 'garrison'); return `${fmt(v.foeLost)} <div class="small muted">${fmt(v.foeLeft)} left</div>`; }],
     ['Average margin', 'Weighted average of (share of your troops left − share of attackers left). 100% is perfect, −100% the worst.', (L, x) => pct(x.summary.avgMargin, 1)],
   ],
   waves: [
@@ -298,29 +296,35 @@ const CHANCE = {
 
 function minText(m) {
   if (m.size == null) return `<span title="Tested ${m.tested} sizes up to ${fmt(m.hi)}">none up to ${fmt(m.hi)}</span>`;
-  if (m.monotonic) return `<span title="The smallest size found in expected value. All larger sizes sampled also worked (${m.tested} tested, up to ${fmt(m.hi)}). Sizes in between weren't all tested.">${fmt(m.size)}</span>`;
+  if (m.monotonic) return `<span title="The smallest size that worked in an average fight. All larger sizes sampled also worked (${m.tested} tested, up to ${fmt(m.hi)}). Sizes in between weren't all tested.">${fmt(m.size)}</span>`;
   return `${fmt(m.size)} <span class="badge warn" title="Larger isn't always better here: ${esc(m.failsAbove.slice(0, 4).map(v => fmt(v)).join(', '))}${m.failsAbove.length > 4 ? ' and others' : ''} failed">not steady</span>
     <div class="small muted">${m.reliableFrom ? `all sampled sizes work from ${fmt(m.reliableFrom)}` : 'the largest sizes fail'}</div>`;
 }
 
 function rankingText(L) {
-  const kind = L.scenario.kind, n = L.out.checked;
+  const kind = L.scenario.kind, out = L.out;
   const avg = {
-    rally: 'wins first, then fewest own losses; without a win, most garrison destroyed, then fewest own losses',
-    threats: 'holds every rally first, then the weighted share it holds, then the worst margin (gaps under 0.5 points are ties), then the average margin',
-    waves: 'most waves held, then most troops left, then fewest attackers left in the wave that ended the streak',
+    rally: 'wins, then fewest losses. If none win, the most garrison destroyed, then fewest losses.',
+    threats: 'holding against every rally, then the weighted share held, the worst margin (gaps under 0.5 points are ties) and the average margin.',
+    waves: 'most waves held, then most troops left, then fewest attackers left in the wave that ended the streak.',
   }[kind];
   const mc = {
-    rally: 'win chance in 5-point steps, then fewest average losses (if the chance is about 0, most garrison destroyed)',
-    threats: 'worst hold chance, then average hold chance (both in 5-point steps), then the worst average margin, then the average margin',
-    waves: 'average waves held (in 0.05-wave steps), then average troops left, then fewest attackers left',
+    rally: 'win chance (in 5-point steps), then fewest average losses. If the chance is about 0, the most garrison destroyed.',
+    threats: 'worst hold chance, average hold chance (both in 5-point steps), the worst average margin, then the average margin.',
+    waves: 'average waves held (in 0.05-wave steps), average troops left, then fewest attackers left.',
   }[kind];
-  return `<p class="small muted"><b>How it's ranked.</b> The ${n} rows marked MC come first, ordered by their chances from ${L.out.mcRuns} random fights per opponent: ${mc}. The rest are ordered by one expected-value fight: ${avg}. The MC rows were chosen with that same expected-value ranking, so a set that only looks good with luck can be missed. The random fights use a fixed seed (${L.out.seed}), so the same search gives the same order. Result, losses and troops left are always expected value. A draw is neither a win nor a hold. "Check" adds the chances for one row (${CHECK_RUNS} random fights) and looks for its smallest working size, without changing the order.</p>`;
+  return panel('search.ranking', 'How results are ranked', `<ul>
+      <li>One average fight per opponent picks the ${out.checked} best options. Its order: ${avg}</li>
+      <li>Those ${out.checked} options, marked <b>MC</b>, are ranked by ${out.mcRuns} random fights per opponent: ${mc}</li>
+      <li>The rest keep their average-fight order. An option that only looks good with luck can be missed.</li>
+      <li>A draw isn't a win or a hold. The same search always gives the same order.</li>
+      <li>Tested ${out.finalists} joiner sets on ${fmt(out.splits)} troop mixes, chosen from ${fmt(out.combos)} different combinations of leaders and joiners. Every set that no other set beats on attack and defense was kept${out.trimmed ? ', except as noted in the warning above' : ''}. A better mix could still fall between two steps.</li>
+      <li><b>Check</b> runs ${CHECK_RUNS} random fights if needed, and looks for the smallest army that works. It doesn't change the order.</li></ul>`, { meta: 'MC = random fights' });
 }
 
 // Shown when nothing succeeds. These never call a partial hold a win.
 function noneText(L) {
-  const size = `with ${fmt(L.capacity)} troops (expected value).`;
+  const size = `with ${fmt(L.capacity)} troops in average fights.`;
   if (L.scenario.kind === 'waves') return `No tested garrison holds every wave ${size}`;
   if (L.scenario.kind === 'threats') return `No tested garrison holds against ${L.scenario.threats.length > 1 ? `all ${L.scenario.threats.length} attackers` : esc(L.label)} ${size}`;
   return `No tested rally wins ${size}`;
@@ -343,11 +347,11 @@ export function renderResults() {
     return;
   }
   const { out } = L, kind = L.scenario.kind, garrison = L.mode === 'garrison';
-  info.textContent = `${fmt(out.total)} fights in ${fmt(L.seconds, 1)}s · ${fmt(L.capacity)} troops · vs ${L.label}`;
+  info.textContent = `${fmt(out.total)} fights in ${fmt(L.seconds, 1)}s · ${fmt(L.capacity)} troops vs ${L.label}`;
   const notes = L.warnings.map(warnBox).join('')
-    + (isStale(L) ? warnBox('The setup or settings have changed since this search, so these results may be out of date. Search again to update them.') : '');
+    + (isStale(L) ? warnBox('These results may be out of date. The setup or settings have changed since this search, so search again.') : '');
   if (!out.results.length) {
-    box.innerHTML = `${notes}<p class="danger">${out.excluded.length && !out.splits ? 'No leader trio that fits this job was left to search.' : 'No troop split can be sent with these limits. Check each player\'s availability.'}</p>`;
+    box.innerHTML = `<div class="card">${notes}<p class="danger">${out.excluded.length && !out.splits ? 'No leader trio that fits this job was left to search.' : 'No troop split can be sent with these limits. Check each player\'s limits.'}</p></div>`;
     return;
   }
   const { results, bestByArch } = out;
@@ -355,56 +359,58 @@ export function renderResults() {
   const cols = COLUMNS[kind], chance = CHANCE[kind];
   const never = kind === 'threats' && L.scenario.threats.length > 1
     ? L.scenario.threats.filter((_, i) => !results.some(x => x.summary.held[i])).map(t => t.name) : [];
-  const width = 6 + cols.length + 3 + 1;
+  const keyCols = { rally: ['You lose', 'Garrison left'], threats: L.scenario.threats?.length > 1 ? ['Worst attacker', 'Troops left'] : ['Troops left', 'Attacker losses'], waves: ['Waves held', 'Troops left'] }[kind];
+  const main = cols.filter(([h]) => keyCols.includes(h)), extra = cols.filter(([h]) => !keyCols.includes(h));
+  const width = 6 + main.length;
   const row = (x, i) => {
     const c = chanceOf(x);
     const min = x.min ? minText(x.min) : '';
-    return `${i === out.checked && i ? `<tr class="divider"><td colspan="${width}">Not checked with random fights: ranked by expected value only</td></tr>` : ''}<tr>
+    return `${i === out.checked && i ? `<tr class="divider"><td colspan="${width}">Ranked by average fights only</td></tr>` : ''}<tr>
     <td>${i + 1}${x.chance ? ' <span class="badge gold" title="Ranked by random fights">MC</span>' : ''}</td>
     <td>${resultBadge(L, x)}${stopLines(L, x)}</td>
-    <td class="small">${leadersOf(L, x)}</td>
-    <td class="small">${heroTags(x.joiners)}${x.alternatives.length ? `<div class="muted" title="${esc(x.alternatives.map(a => a.join(', ')).join('\n'))}">+ ${x.alternatives.length === 8 ? '8 or more' : x.alternatives.length} equal set${x.alternatives.length > 1 ? 's' : ''} (expected value)</div>` : ''}</td>
+    <td>${heroTags(x.joiners)}<div class="small muted">Leaders: ${leadersOf(L, x)}</div></td>
     <td>${splitBar(x.split.n)}<span class="small mono">${x.split.pct.inf}/${x.split.pct.cav}/${x.split.pct.arc}</span></td>
-    ${cols.map(([, , cell]) => `<td class="num">${cell(L, x)}</td>`).join('')}
-    <td class="num">${c ? chance[2](c, L) : '—'}</td>
-    <td class="num">${c ? pct(c.draw) : '—'}</td>
-    <td class="num">${min || `<button class="icon" data-act="wr" data-i="${i}" title="Random-fight chances and the smallest size that works" ${x.checking ? 'disabled' : ''}>${x.checking ? '…' : 'Check'}</button>`}</td>
-    <td class="nowrap"><button class="ghost small" data-act="applyres" data-i="${i}" title="Load into ${mineName(L.mode)}">Use</button> ${garrison ? `<button class="ghost small" data-act="checkwaves" data-i="${i}" title="Test this garrison against the waves on Hold successive rallies. My garrison doesn't change.">Check waves</button>` : `<button class="ghost small" data-act="addwaveres" data-i="${i}" title="Add to the rally chain">+ Wave</button>`}</td>
-    <td>${kind === 'threats' && x.results.length > 1 ? `<details class="small"><summary>Each rally</summary>${x.results.map((_, k) => `<div class="nowrap">${threatLine(L, x, k)}</div>`).join('')}</details>` : ''}</td>
+    ${main.map(([, , cell]) => `<td class="num">${cell(L, x)}</td>`).join('')}
+    <td class="num">${c ? `${chance[2](c, L)}<div class="small muted">draw ${pct(c.draw)}</div>` : '—'}</td>
+    <td><div class="row nowrap"><button data-act="applyres" data-i="${i}" title="Load into ${mineName(L.mode)}">Use</button> ${garrison ? `<button class="ghost" data-act="checkwaves" data-i="${i}" title="Test against the waves on Hold successive rallies. My garrison doesn't change.">Check waves</button>` : `<button class="ghost" data-act="addwaveres" data-i="${i}" title="Add to the rally chain">+ Wave</button>`}</div>
+      <details class="small" ${keepOpen(`search.row.${L.id}.${i}`)}><summary>Details</summary><dl class="details-list">
+        ${extra.map(([h, t, cell]) => `<dt title="${esc(t)}">${h}</dt><dd>${cell(L, x)}</dd>`).join('')}
+        ${x.alternatives.length ? `<dt>Equal joiners</dt><dd>${x.alternatives.map(a => esc(a.join(', '))).join('<br>')}${x.alternatives.length === 8 ? '<br>There may be more' : ''}</dd>` : ''}
+        ${kind === 'threats' && x.results.length > 1 ? `<dt>Each rally</dt><dd>${x.results.map((_, k) => `<div>${threatLine(L, x, k)}</div>`).join('')}</dd>` : ''}
+        <dt>Smallest size</dt><dd>${min || `<button class="ghost" data-act="wr" data-i="${i}" title="Find the smallest army that works, and run random fights if needed" ${x.checking ? 'disabled' : ''}>${x.checking ? 'Checking…' : 'Check'}</button>`}</dd>
+      </dl></details></td>
   </tr>`;
   };
   const archText = x => {
     const c = chanceOf(x);
     const chances = c ? ` · ${garrison ? (kind === 'waves' ? 'all held' : 'hold') : 'win'} chance ${pct(c.success)}, draw ${pct(c.draw)}` : '';
     if (kind === 'waves') return `${x.hold.allHeld ? `${fmt(x.hold.left)} troops left` : `${fmt(x.hold.fail?.foeLeft)} attackers left when the streak ends`}${chances}`;
-    if (kind === 'threats') return `worst attacker ${esc(L.scenario.threats[x.summary.worst].name)} · margin ${pct(x.summary.worstMargin, 1)}${chances}`;
+    if (kind === 'threats') return `${L.scenario.threats.length > 1 ? `worst attacker ${esc(L.scenario.threats[x.summary.worst].name)} · ` : ''}${fmt(fightView(x.r, 'garrison').ownLeft)} troops left${chances}`;
     return `${x.success ? `lose ${fmt(x.r.lost[0])} to destroy ${fmt(x.r.lost[1])}` : `destroys ${fmt(x.r.lost[1])} of ${fmt(sum(x.r.start[1]))}`}${chances}`;
   };
   const summary = good
-    ? `<b class="t-cav">${good}</b> of the ${results.length} results below ${garrison ? (kind === 'waves' ? 'hold every wave' : `hold against ${L.scenario.threats.length > 1 ? 'all the attackers searched' : esc(L.label)}`) : 'win'} (expected value).`
-    : `<b class="danger">${noneText(L)}</b> The ${garrison ? 'garrisons' : 'rallies'} below are only the closest options${garrison ? `, not winning garrisons. ${closestText(L)}` : ', and none of them wins.'} Try more troops, other joiners, or check the stats.`;
+    ? `<b>${good}</b> of these ${results.length} ${garrison ? 'garrisons' : 'rallies'} ${garrison ? (kind === 'waves' ? 'hold every wave' : `hold against ${L.scenario.threats.length > 1 ? 'all the attackers searched' : esc(L.label)}`) : 'win'} in average fights.`
+    : `<b class="danger">${noneText(L)}</b> The ${garrison ? 'garrisons' : 'rallies'} below are only the closest options${garrison ? `, not winning garrisons. ${closestText(L)}` : ', and none of them wins.'} Try more troops or other joiners.`;
   box.innerHTML = `${notes}
-    <p class="${good ? '' : 'note warnbox'}">${summary}</p>
+    <p class="${good ? 'result-summary' : 'note warnbox'}">${summary}</p>
+    ${never.length ? warnBox(`None of these holds against ${never.join(', ')}. To search without ${never.length > 1 ? 'them' : 'it'}, don't include ${never.length > 1 ? 'them' : 'it'} on Incoming rallies.`) : ''}
+    ${out.trimmed ? warnBox('Some strong joiner sets were dropped to save time, so a slightly better one may be missing.') : ''}
     <h2 class="section">${good ? 'Best of each army type' : `Closest of each army type (none ${garrison ? 'holds' : 'wins'}${kind === 'threats' && L.scenario.threats.length > 1 ? ' against all' : kind === 'waves' ? ' every wave' : ''})`}</h2>
-    <p class="small muted">Verdicts are expected value: one fight per attacker, with chances counted as averages. The hold${garrison ? '' : ', win'} and draw chances come from random fights, so they can disagree with a close verdict.</p>
     <div class="archetypes">${ARCHETYPES.map(a => {
     const b = bestByArch[a];
-    if (!b) return `<div class="arch"><div class="t">${a}</div><div class="small muted">Not possible with these limits or this split step</div></div>`;
+    if (!b) return `<div class="arch"><div class="t">${a}</div><div class="small muted">Not possible with these settings</div></div>`;
     return `<div class="arch ${b.success ? 'win' : 'lose'}"><div class="t">${a} ${resultBadge(L, b)}</div>
         <div class="small">${b.split.pct.inf}/${b.split.pct.cav}/${b.split.pct.arc} · ${leadersOf(L, b)}</div>
         <div class="small muted">${esc(b.joiners.join(', ')) || 'no joiners'}</div>
         ${stopLines(L, b)}
         <div class="small">${archText(b)}</div></div>`;
   }).join('')}</div>
-    <h2 class="section">${good ? 'Ranked results' : 'Closest options'}</h2>
-    ${never.length ? warnBox(`None of these results holds against ${never.join(', ')}. The other rallies still shape the ranking. To find the best garrison without ${never.length > 1 ? 'them' : 'it'}, untick ${never.length > 1 ? 'them' : 'it'} on Incoming rallies.`) : ''}
-    ${out.trimmed ? warnBox('There were too many strong joiner sets to test them all on every split, so some were dropped after quick test fights. A slightly better set may be missing.') : ''}
-    <div class="tablewrap"><table class="results">
-      <tr><th>#</th><th>Result (expected value)</th><th>Leaders</th><th>Joiners (4 count)</th><th>Inf/Cav/Arc %</th>${cols.map(([h, t]) => `<th class="num" title="${esc(t)}">${h}</th>`).join('')}<th class="num" title="${esc(chance[1])}">${chance[0]}</th><th class="num" title="${kind === 'threats' ? 'The highest draw chance against any one rally' : 'Both sides wiped out: neither a win nor a hold'}">Draw</th><th class="num" title="Expected value, same troop mix and tiers">Smallest size</th><th></th><th></th></tr>
+    <h2 class="section">${good ? 'Ranked results' : 'Closest options'} ${help('results', 'Results and troop numbers come from average fights. The chances come from random fights, so they can disagree when a fight is close.\n\nDraws don\'t count as wins or holds. With several possible rallies, the draw chance is the highest for any one of them.\n\nEqual joiners give the same result in average fights. Open Details for them and more numbers.')}</h2>
+    <div class="card"><div class="tablewrap"><table class="results">
+      <tr><th>#</th><th>Result</th><th>Joiners and leaders</th><th>Inf/Cav/Arc %</th>${main.map(([h, t]) => `<th class="num" title="${esc(t)}">${h}</th>`).join('')}<th class="num" title="${esc(chance[1])}">${chance[0]}</th><th></th></tr>
       ${results.map(row).join('')}
-    </table></div>
-    ${rankingText(L)}
-    <p class="small muted">Tested ${out.finalists} joiner sets on ${fmt(out.splits)} troop splits, after comparing ${fmt(out.combos)} distinct trio + joiner combinations. Every set that no other set beats on attack and defense for each troop type was kept${out.trimmed ? ', except those mentioned above' : ''}. Troop splits are tested in steps, so a better split can fall between two steps.</p>`;
+    </table></div></div>
+    <div style="margin-top:14px">${rankingText(L)}</div>`;
 }
 
 // Chances and smallest size for one row. The row is taken now, so the result can't land elsewhere.
@@ -476,7 +482,7 @@ function applyResult(i) {
   // The troops can match while the result doesn't: who sends them decides the tier mix. So replay
   // the search's own fights with the side that was just loaded.
   if (exact && !sameResult(L.scenario.evaluate(prepareSide(fightSide(next, L.role), L.heroes)).key, x.key)) {
-    toast(`Loaded into ${mineName(L.mode)}, but the result will differ from the search: these players send a different mix of troop tiers. Check it on Simulate, or search with "Use the real army".`);
+    toast(`Loaded into ${mineName(L.mode)}, but the result will differ from the search: these players send a different mix of troop tiers. Check it on Simulate, or search with "Use my real army".`);
     return;
   }
   toast(exact ? `Loaded into ${mineName(L.mode)}${alloc ? ', with heroes and troops for each player' : '. The leader makes up the rest of each troop type'}`

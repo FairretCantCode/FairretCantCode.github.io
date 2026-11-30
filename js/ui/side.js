@@ -18,7 +18,7 @@ import {
 } from '../state.js';
 import {
   $, fmt, esc, sum, tname, numIn, opts, opName, famTable, firstEff, genOk, genTag, withCurrent,
-  keepFocus, registerActions, toast,
+  help, panel, keepOpen, keepFocus, registerActions, toast,
 } from './dom.js';
 import { JOB, OTHER_JOB, JOB_NAMES } from '../job.js';
 import { tierPicker, tgSkillToggle, widgetSelect, widgetLine, widgetReportToggle, gearDefault } from '../ui-troops.js';
@@ -49,84 +49,93 @@ export function renderSide(key) {
   const heroOpts = [['', '— none —'], ...Object.keys(H).filter(h => genOk(H[h])).sort().map(h => [h, `${h} — ${firstEff(H[h])}`])];
   const leaderOpts = t => [['', '— none —'], ...Object.keys(H).filter(h => H[h].cls === t && genOk(H[h])).sort((a, b) => (H[b].rarity === 'legendary') - (H[a].rarity === 'legendary') || (H[b].gen || 0) - (H[a].gen || 0) || a.localeCompare(b)).map(h => [h, `${h} (${genTag(H[h])})`])];
   keepFocus(() => {
+  const noPreset = s.leaderPreset === 'none';
+  const advanced = [s.tgSkills === false ? 'TrueGold skills off' : '', Object.values(s.leaderOps || {}).some(v => +v) ? 'custom skill effects' : ''].filter(Boolean).join(' · ');
+  const skillText = t => {
+    const L = s.leaders[t], h = H[L.hero];
+    if (!h) return '';
+    const lines = h.skills.slice(0, h.rarity === 'epic' ? 1 : h.skills.length).map((sk, k) => `${esc(sk.name)}: ${esc(describeSkill(sk, L.lv[k], OPS))}${sk.q === 'approx' ? ` <span class="badge warn" title="${esc(sk.note)}">approx</span>` : ''}`)
+      .concat(noPreset ? widgetLine(t, s, h) : '').filter(Boolean);
+    return `<dt>${tname(t)}</dt><dd>${lines.join('<br>')}</dd>`;
+  };
   el.innerHTML = `
   <div class="grid">
-    <div class="card">
-      <h2>${esc(sideLabel(key))}: battle report / scout</h2>
-      <p class="muted small">Upload battle-report screenshots: the page with troops and Stat Bonuses, and/or the Hero Comparison page. They're read on your device. Nothing changes until you check the values and press Apply.</p>
+    <div class="card wide">
+      <div class="actionbar"><h2>Fill in from screenshots</h2>${help('reading screenshots', 'Use the report page with troops and Stat Bonuses, the Hero Comparison page, or both. Images are read on this device and never uploaded. You check the values before anything changes.')}</div>
       <div data-ocr-mount="${ref.mode}:${ref.sideId}"></div>
     </div>
 
-    <div class="card">
-      <h2>Leader heroes</h2>
-      <p class="muted small">One hero per troop type. Here they add their <b>Expedition skills</b> to SkillMod. Their stats and gear are either already in your report totals or added under \"Leader hero stats &amp; gear\" (see Troop stats). Legendary leaders use all 3 skills, epic leaders only the first.</p>
-      <div class="tablewrap"><table class="small">
-        <tr><th>Slot</th><th>Hero</th><th class="num">Skill levels 1 · 2 · 3</th><th class="num">Widget level</th></tr>
-        ${TYPES.map(t => { const L = s.leaders[t]; const h = H[L.hero]; const n = h ? (h.rarity === 'epic' ? 1 : h.skills.length) : 0; return `<tr>
-          <td>${tname(t)}</td>
-          <td><select data-bind="${key}.leaders.${t}.hero" data-rerender="${key}" ${s.leaderPreset !== 'none' ? 'disabled' : ''}>${opts(withCurrent(leaderOpts(t), L.hero, H), L.hero)}</select></td>
-          <td class="num">${[0, 1, 2].map(k => k < n ? `<select data-bind="${key}.leaders.${t}.lv.${k}" data-num title="${esc(describeSkill(h.skills[k], L.lv[k] || 5, OPS))}" ${s.leaderPreset !== 'none' ? 'disabled' : ''}>${opts([0, 1, 2, 3, 4, 5].map(l => [l, l]), L.lv[k])}</select>` : '').join(' ')}</td>
-          <td class="num">${widgetSelect(key, t, s, h)}</td></tr>
-          ${h ? `<tr><td></td><td colspan="3" class="muted">${h.skills.slice(0, n).map((sk, k) => `${esc(sk.name)}: ${esc(describeSkill(sk, L.lv[k], OPS))}${sk.q === 'approx' ? ' <span class="badge warn" title="' + esc(sk.note) + '">approx</span>' : ''}`).concat(s.leaderPreset === 'none' ? widgetLine(t, s, h) : '').filter(Boolean).join('<br>')}</td></tr>` : ''}`; }).join('')}
-      </table></div>
-      ${widgetReportToggle(key, s)}
-      <label class="small" style="display:block;margin-top:8px">Or use a kingshotsim full-kit preset (includes widgets, replaces the heroes above)
-        <select data-bind="${key}.leaderPreset" data-rerender="${key}">${opts(presetOptions(roleOfKey(key), s.leaderPreset, { maxGen: job().maxGen, heroes: H }), s.leaderPreset)}</select></label>
-      ${warnBox(presetWarning(s, roleOfKey(key)))}
-      <details ${Object.values(s.leaderOps || {}).some(v => +v) ? 'open' : ''}>
-        <summary>Advanced: extra / custom skill ops (added on top of the trio and widgets)</summary>
-        <div class="tablewrap"><table class="small">${OP_CODES.map(op => `<tr><td>${opName(op)}<span class="muted"> · ${OPS[op].family}</span></td><td>${numIn(`${key}.leaderOps.${op}`, 'placeholder="0"')}%</td></tr>`).join('')}</table></div>
-      </details>
-      ${isTarget ? `<label class="chk" style="margin-top:8px"><input type="checkbox" data-bind="${key}.territory" ${s.territory ? 'checked' : ''}> Garrisoned in allied territory (+10% Atk/Def, B = A×1.1 + 10)</label>
-      <p class="note">Enter the <b>active</b> garrison leader. If a higher-power player joins the garrison, they replace the leader, and their stats and heroes count instead. The app doesn't check for this.</p>` : ''}
-    </div>
-    ${copyCard(key)}
-
     <div class="card wide">
-      <h2>Troop stats <span class="muted small">(leader's account bonuses apply to every troop in the ${isTarget ? 'garrison' : 'rally'})</span></h2>
-      <div class="row small" style="margin-bottom:8px">The bonuses I enter below are
-        <label class="chk"><input type="radio" name="${key}-mode" data-bind="${key}.statMode" value="report" data-rerender="${key}" ${s.statMode !== 'build' ? 'checked' : ''}> battle-report totals (hero stats &amp; gear already included)</label>
-        <label class="chk"><input type="radio" name="${key}-mode" data-bind="${key}.statMode" value="build" data-rerender="${key}" ${s.statMode === 'build' ? 'checked' : ''}> account only, so add leader hero stats &amp; gear</label>
+      <div class="actionbar" style="margin-bottom:10px"><h2>Troop stats</h2>
+        <div class="segmented" role="radiogroup" aria-label="What these bonuses include">
+          <label><input type="radio" name="${key}-mode" data-bind="${key}.statMode" value="report" data-rerender="${key}" ${s.statMode !== 'build' ? 'checked' : ''}>Report totals</label>
+          <label><input type="radio" name="${key}-mode" data-bind="${key}.statMode" value="build" data-rerender="${key}" ${s.statMode === 'build' ? 'checked' : ''}>Account only</label>
+        </div>
+        ${help('stat bonuses', `Report totals: copied from a battle report, so hero stats and gear are already included.\nAccount only: your own bonuses. Leader hero stats and gear are added for you.\n\nThe leader's bonuses apply to every troop in the ${isTarget ? 'garrison' : 'rally'}. Default tier is used for any player without their own tier.`)}
       </div>
       <div class="tablewrap"><table>
-        <tr><th>Type</th><th title="Used by any player who doesn't pick their own tier">Default tier</th>${STAT_KEYS.map(k => `<th class="num">${STAT_NAMES[k]} %</th>`).join('')}<th class="num">Att / troop</th><th class="num">Def / troop</th></tr>
+        <tr><th>Type</th><th>Default tier</th>${STAT_KEYS.map(k => `<th class="num">${STAT_NAMES[k]} %</th>`).join('')}<th class="num">Att / troop</th><th class="num">Def / troop</th></tr>
         ${TYPES.map(t => `<tr>
           <td>${tname(t)}</td>
           <td>${tierPicker(`${key}.tiers.${t}`, s.tiers[t], { key, title: `${TYPE_NAMES[t]} default` })}</td>
-          ${STAT_KEYS.map(k => `<td class="num">${numIn(`${key}.stats.${t}.${k}`)}</td>`).join('')}
+          ${STAT_KEYS.map(k => `<td class="num">${numIn(`${key}.stats.${t}.${k}`, `aria-label="${TYPE_NAMES[t]} ${STAT_NAMES[k]} %"`)}</td>`).join('')}
           <td class="num" data-pt="${key}.${t}.att"></td>
           <td class="num" data-pt="${key}.${t}.def"></td>
-        </tr>${s.statMode === 'build' ? `<tr class="small muted"><td></td><td>fighting with</td>${STAT_KEYS.map(k => `<td class="num" data-eff="${key}.${t}.${k}"></td>`).join('')}<td colspan="2"></td></tr>` : ''}`).join('')}
+        </tr>${s.statMode === 'build' ? `<tr class="small muted"><td></td><td>with heroes</td>${STAT_KEYS.map(k => `<td class="num" data-eff="${key}.${t}.${k}"></td>`).join('')}<td colspan="2"></td></tr>` : ''}`).join('')}
       </table></div>
-      ${tgSkillToggle(key, s)}
+      ${isTarget ? `<label class="chk" style="margin-top:10px"><input type="checkbox" data-bind="${key}.territory" ${s.territory ? 'checked' : ''}> In alliance territory (+10% Attack and Defense)</label>` : ''}
     </div>
 
     ${s.statMode === 'build' ? heroStatsCard(key) : ''}
 
     <div class="card wide">
-      <h2>Troops &amp; joiners</h2>
-      <div class="row small" style="margin-bottom:6px"><label>${isTarget ? 'Garrison' : 'Rally'} capacity ${numIn(`${key}.cap`, 'placeholder="no cap" style="width:110px"')}</label>
-        <span class="muted">The leader fills first, then joiners in join order. Marches past the cap are cut off.</span></div>
-      <p class="muted small">Only the leader's stats fight. Joiners add troops, and the 4 with the highest first-skill level (ties: join order) add their first hero's first skill. Duplicate chance skills only roll once.</p>
-      <div class="row small" style="margin-bottom:6px">
-        <button class="ghost small" data-act="swapentry" data-key="${key}" title="Switch how you type troops; the other format is always shown underneath">⇄ Entry: <b>${ratioMode ? 'Ratio % + march' : 'Troop counts'}</b></button>
-        <button class="ghost small" data-act="toggleavail" data-key="${key}" title="Per-player limits the optimizer may use">${s.showAvail ? '▾' : '▸'} Availability for the optimizer (max per type, march size, heroes owned)</button>
+      <div class="actionbar" style="margin-bottom:10px"><h2>Leader heroes</h2>
+        ${help('leader heroes', `Leaders add their Expedition skills. Legendary heroes use all three, and epic heroes use the first one.${isTarget ? '\n\nEnter the active garrison leader. A higher-power player who joins replaces the leader, and the app doesn\'t check for this.' : ''}`)}
+        <span class="spacer"></span>
+        <label>Preset <select data-bind="${key}.leaderPreset" data-rerender="${key}">${opts(presetOptions(roleOfKey(key), s.leaderPreset, { maxGen: job().maxGen, heroes: H }), s.leaderPreset)}</select></label>
+      </div>
+      ${warnBox(presetWarning(s, roleOfKey(key)))}
+      ${noPreset ? `<div class="tablewrap"><table>
+        <tr><th>Type</th><th>Hero</th><th>Skill levels</th><th>Widget level</th></tr>
+        ${TYPES.map(t => { const L = s.leaders[t]; const h = H[L.hero]; const n = h ? (h.rarity === 'epic' ? 1 : h.skills.length) : 0; return `<tr>
+          <td>${tname(t)}</td>
+          <td><select data-bind="${key}.leaders.${t}.hero" data-rerender="${key}" aria-label="${TYPE_NAMES[t]} leader">${opts(withCurrent(leaderOpts(t), L.hero, H), L.hero)}</select></td>
+          <td class="nowrap">${[0, 1, 2].map(k => k < n ? `<select data-bind="${key}.leaders.${t}.lv.${k}" data-num data-rerender="${key}" aria-label="${TYPE_NAMES[t]} skill ${k + 1} level" title="${esc(h.skills[k].name)}">${opts([0, 1, 2, 3, 4, 5].map(l => [l, l]), L.lv[k])}</select>` : '').join(' ')}</td>
+          <td>${widgetSelect(key, t, s, h)}</td></tr>`; }).join('')}
+      </table></div>
+      ${widgetReportToggle(key, s)}
+      ${TYPES.some(t => H[s.leaders[t].hero]) ? `<details ${keepOpen(`${key}.skills`)}><summary>What these skills do</summary><dl class="details-list small">${TYPES.map(skillText).join('')}</dl></details>` : ''}`
+    : '<p class="muted">This preset sets all three heroes, their skills and level-10 widgets.</p>'}
+    </div>
+
+    <div class="card wide">
+      <div class="actionbar" style="margin-bottom:10px"><h2>Troops and joiners</h2>
+        ${help('troops and joiners', 'Troops: the leader fills the capacity first, then joiners in order. Anything over the capacity is cut off.\n\nJoiners: only the four with the highest first-skill level add a skill. If there\'s a tie, the first in the list counts. Copies of the same chance skill don\'t stack. A joiner\'s own stats and gear never count.')}
+        <span class="spacer"></span>
+        <label>Capacity ${numIn(`${key}.cap`, 'placeholder="none" style="width:90px"')}</label>
+        <button class="ghost" data-act="swapentry" data-key="${key}" title="Switch how troops are entered. The other format is shown under each row.">⇄ ${ratioMode ? 'Ratio and march' : 'Troop counts'}</button>
+        <button class="ghost" data-act="toggleavail" data-key="${key}" aria-pressed="${!!s.showAvail}" title="Each player's own tiers, and the limits and heroes that searches may use">${s.showAvail ? 'Hide' : 'Show'} player details</button>
       </div>
       <div class="tablewrap"><table>
-        <tr><th>#</th><th>Player</th><th>First hero</th><th class="num">Skill lvl</th>
-          ${ratioMode ? `<th class="num t-inf">Inf %</th><th class="num t-cav">Cav %</th><th class="num t-arc">Arc %</th><th class="num">March</th>` : `<th class="num t-inf">Inf</th><th class="num t-cav">Cav</th><th class="num t-arc">Arc</th><th></th>`}
-          <th>Skill</th><th></th></tr>
+        <tr><th>#</th><th>Player</th><th>First hero</th><th class="num">Skill</th>
+          ${ratioMode ? `<th class="num t-inf">Infantry %</th><th class="num t-cav">Cavalry %</th><th class="num t-arc">Archer %</th><th class="num">March</th>` : `<th class="num t-inf">Infantry</th><th class="num t-cav">Cavalry</th><th class="num t-arc">Archer</th><th></th>`}
+          <th>Effect</th><th></th></tr>
         ${troopRow(key, -1)}
         ${s.joiners.map((j, i) => troopRow(key, i)).join('')}
-        <tr><td></td><td colspan="3"><b>Marching</b></td>${TYPES.map(t => `<td class="num" data-total="${key}.${t}"></td>`).join('')}<td></td><td class="small" data-total="${key}.all" colspan="2"></td></tr>
+        <tr><td></td><td colspan="3"><b>Total</b></td>${TYPES.map(t => `<td class="num" data-total="${key}.${t}"></td>`).join('')}<td></td><td data-total="${key}.all" colspan="2"></td></tr>
       </table></div>
-      <div class="row" style="margin-top:8px">
-        <button data-act="addjoiner" data-key="${key}">+ Add joiner</button>
-        <button class="ghost" data-act="addjoiners4" data-key="${key}">+ Add 4</button>
+      <div class="row" style="margin-top:10px">
+        <button data-act="addjoiner" data-key="${key}">+ Joiner</button>
+        <button class="ghost" data-act="addjoiners4" data-key="${key}">+ 4 joiners</button>
       </div>
     </div>
 
-    <div class="card wide" data-summary="${key}"></div>
+    ${copyCard(key)}
+    ${panel(`${key}.advanced`, 'Advanced', `${tgSkillToggle(key, s)}
+      <h3 style="margin-top:14px">Custom skill effects</h3>
+      <p class="small muted">Added on top of the leaders and their widgets.</p>
+      <div class="tablewrap"><table class="small">${OP_CODES.map(op => `<tr><td>${opName(op)}</td><td class="num">${numIn(`${key}.leaderOps.${op}`, 'placeholder="0"')}%</td></tr>`).join('')}</table></div>`, { meta: advanced ? `<span class="badge gold">${advanced}</span>` : '' })}
+    <div class="wide" data-summary="${key}"></div>
   </div>`;
   mountOcrPanel($('[data-ocr-mount]', el), ref);
   });
@@ -143,10 +152,10 @@ function troopRow(key, i) {
     ? TYPES.map(t => `<td class="num">${numIn(`${P.ratio}.${t}`, 'placeholder="%" style="width:60px"')}</td>`).join('') + `<td class="num">${numIn(P.march)}</td>`
     : TYPES.map(t => `<td class="num">${numIn(`${P.troops}.${t}`)}</td>`).join('') + '<td></td>';
   const head = i < 0
-    ? `<tr><td>★</td><td><b>Leader</b></td><td class="muted small">see trio</td><td></td>`
+    ? `<tr><td>★</td><td><b>Leader</b></td><td></td><td></td>`
     : `<tr data-jrow="${key}.${i}"><td>${i + 1}</td>
       <td><input type="text" data-bind="${key}.joiners.${i}.player" value="${esc(j.player)}" placeholder="name"></td>
-      <td><select data-bind="${key}.joiners.${i}.hero" data-rerender="${key}">${opts(withCurrent(heroOpts, j.hero, H), j.hero)}</select></td>
+      <td><select class="heropickone" data-bind="${key}.joiners.${i}.hero" data-rerender="${key}">${opts(withCurrent(heroOpts, j.hero, H), j.hero)}</select></td>
       <td class="num"><select data-bind="${key}.joiners.${i}.level" data-num>${opts([0, 1, 2, 3, 4, 5].map(l => [l, l]), j.level)}</select></td>`;
   const tail = i < 0 ? '<td></td><td></td></tr>'
     : `<td class="small"><span data-jstatus="${key}.${i}"></span> <span data-jcut="${key}.${i}" class="badge warn" hidden></span></td>
@@ -154,17 +163,19 @@ function troopRow(key, i) {
   // Tier each player sends per type ('' = the side's default tier from the Troop stats table).
   const tierPath = i < 0 ? `${key}.leaderTiers` : `${key}.joiners.${i}.tiers`;
   const tierSel = t => tierPicker(`${tierPath}.${t}`, getPath(`${tierPath}.${t}`) || '', { def: s.tiers[t], key, title: `${TYPE_NAMES[t]} this player sends` });
-  const hint = `<tr class="hintrow"><td></td><td colspan="3" class="small muted mono" data-hint="${key}.${i}"></td>${TYPES.map(t => `<td class="num">${tierSel(t)}</td>`).join('')}<td></td><td colspan="2"></td></tr>`;
+  // Shown with the player details, or whenever this player has their own tier (it changes results).
+  const tiersShown = s.showAvail || TYPES.some(t => getPath(`${tierPath}.${t}`));
+  const hint = `<tr class="hintrow"><td></td><td colspan="3" class="small muted" data-hint="${key}.${i}"></td>${TYPES.map(t => `<td class="num">${tiersShown ? tierSel(t) : ''}</td>`).join('')}<td></td><td colspan="2"></td></tr>`;
   let avail = '';
   if (s.showAvail) {
     const av = getPath(P.avail) || {};
     const owned = av.heroes || [];
     const combat = Object.keys(H).filter(h => genOk(H[h]) && !isNoop(H[h])).sort();
     avail = `<tr class="availrow"><td></td><td colspan="9" class="small">
-      <span class="muted">Can send:</span>
-      ${TYPES.map(t => `<label class="t-${t}">max ${TYPE_NAMES[t]} ${numIn(`${P.avail}.max.${t}`, 'placeholder="as sent" style="width:76px"')}</label>`).join(' ')}
-      <label>march ${numIn(`${P.avail}.march`, 'placeholder="as sent" style="width:76px"')}</label>
-      ${i >= 0 ? `<details class="heropick"><summary data-hsum="${key}.${i}">heroes they can bring: ${owned.length ? esc(owned.join(', ')) : `<span class="muted">${j.hero ? esc(j.hero) + ' (picked)' : 'none'}</span>`}</summary>
+      <b>Search limits</b>
+      ${TYPES.map(t => `<label class="t-${t}">Max ${TYPE_NAMES[t]} ${numIn(`${P.avail}.max.${t}`, 'placeholder="as sent" style="width:76px"')}</label>`).join(' ')}
+      <label>March ${numIn(`${P.avail}.march`, 'placeholder="as sent" style="width:76px"')}</label>
+      ${i >= 0 ? `<details class="heropick"><summary data-hsum="${key}.${i}">Heroes they can bring: ${owned.length ? esc(owned.join(', ')) : `<span class="muted">${j.hero ? esc(j.hero) + ' (picked)' : 'none'}</span>`}</summary>
         <div class="herogrid">${combat.map(h => `<label class="chk t-${H[h].cls}"><input type="checkbox" data-hero-toggle="${key}.${i}" value="${esc(h)}" ${owned.includes(h) ? 'checked' : ''}> ${esc(h)}</label>`).join('')}</div></details>` : ''}
     </td></tr>`;
   }
@@ -210,19 +221,18 @@ function heroStatsCard(key) {
   const lead = leaderHeroes(s);
   const ph = (t, h, k) => { const d = HERO_STATS[h]; if (!d) return '0'; return k === 'exp' ? d.exp : gearDefault(s, t, h)[k === 'exclLet' ? 'let' : 'hp']; };
   return `<div class="card wide">
-    <h2>Leader hero stats &amp; gear</h2>
-    <p class="small muted">Each leader adds to <b>its own troop class</b>: Expedition Attack &amp; Defense % (from its stars) + exclusive gear Lethality &amp; Health % + the 4 hero-gear pieces. Grey placeholders are the max-star Expedition % (KingshotPro) and the gear % for the widget level picked above (max × level / 10; only level 10 is published). Type your hero's real numbers (shown on its stat page) over them. Typed numbers always win. Hero gear stays with the slot when you swap heroes.</p>
+    <h2>Hero stats and gear ${help('hero stats and gear', 'Each leader adds these bonuses to its own troop type. Grey numbers are used unless you type your hero\'s real ones: the max-star Expedition %, and an estimate for the widget level (only level 10 is published). Hero gear stays with the troop type when you change heroes.')}</h2>
     <div class="tablewrap"><table class="small">
-      <tr><th>Slot</th><th>Hero</th><th class="num">Exp. Atk/Def %</th><th class="num">Excl. gear Let %</th><th class="num">Excl. gear HP %</th>
+      <tr><th>Type</th><th>Hero</th><th class="num">Expedition Attack/Defense %</th><th class="num">Widget Lethality %</th><th class="num">Widget Health %</th>
         ${STAT_KEYS.map(k => `<th class="num">Gear ${STAT_NAMES[k]} %</th>`).join('')}<th class="num">Adds ${STAT_KEYS.map(k => STAT_NAMES[k]).join(' / ')}</th></tr>
       ${TYPES.map(t => { const h = lead[t]; return `<tr><td>${tname(t)}</td><td>${h ? esc(h) : '<span class="muted">none</span>'}</td>
         ${['exp', 'exclLet', 'exclHp'].map(k => `<td class="num">${h ? numIn(`${key}.heroOver.${pathKey(h)}.${k}`, `placeholder="${ph(t, h, k)}"`) : ''}</td>`).join('')}
         ${STAT_KEYS.map(k => `<td class="num">${numIn(`${key}.heroGear.${t}.${k}`, 'placeholder="0"')}</td>`).join('')}
         <td class="num mono" data-hc="${key}.${t}"></td></tr>`; }).join('')}
     </table></div>
-    <div class="row small" style="margin-top:8px">Account-wide passives (count even if the hero isn't deployed):
-      <label>Helga ★ <select data-bind="${key}.passives.helga" data-num>${opts([0, 1, 2, 3, 4, 5].map(v => [v, v ? v + '★ (+' + 2 * v + '% Atk & Def)' : 'not owned']), s.passives.helga)}</select></label>
-      <label>Amadeus ★ <select data-bind="${key}.passives.amadeus" data-num>${opts([0, 1, 2, 3, 4, 5].map(v => [v, v ? v + '★ (+' + 3 * v + '% Let & HP)' : 'not owned']), s.passives.amadeus)}</select></label>
+    <div class="row" style="margin-top:10px">Owned heroes ${help('owned heroes', 'Helga and Amadeus boost all your troops as long as you own them, even when they aren\'t leading.')}
+      <label>Helga <select data-bind="${key}.passives.helga" data-num>${opts([0, 1, 2, 3, 4, 5].map(v => [v, v ? v + '★ (+' + 2 * v + '% Atk & Def)' : 'not owned']), s.passives.helga)}</select></label>
+      <label>Amadeus <select data-bind="${key}.passives.amadeus" data-num>${opts([0, 1, 2, 3, 4, 5].map(v => [v, v ? v + '★ (+' + 3 * v + '% Let & HP)' : 'not owned']), s.passives.amadeus)}</select></label>
     </div>
   </div>`;
 }
@@ -281,11 +291,9 @@ export function refreshSide(key) {
 
   const ops = expectedOps(sk);
   const fam = familyValues(ops);
-  $(`[data-summary="${key}"]`, el).innerHTML = `
-    <h2>SkillMod contribution (expected)</h2>
+  $(`[data-summary="${key}"]`, el).innerHTML = panel(`${key}.skillmod`, 'Skill strength', `
     ${famTable(fam)}
-    <p class="small muted">Offense ×${(fam.DamageUp * fam.OppDefenseDown).toFixed(3)} (DamageUp × OppDefenseDown) · Defense ÷${(fam.OppDamageDown * fam.DefenseUp).toFixed(3)} (OppDamageDown × DefenseUp)</p>
-    <details><summary>Op-code sums</summary><table class="small">${Object.entries(ops).filter(([, v]) => v).sort().map(([op, v]) => `<tr><td>${opName(op)}</td><td class="num">${fmt(v, 1)}%</td></tr>`).join('') || '<tr><td class="muted">No skills</td></tr>'}</table></details>`;
+    <h3 style="margin-top:14px">Effects by code</h3><div class="tablewrap"><table class="small">${Object.entries(ops).filter(([, v]) => v).sort().map(([op, v]) => `<tr><td>${opName(op)}</td><td class="num">${fmt(v, 1)}%</td></tr>`).join('') || '<tr><td class="muted">No skills</td></tr>'}</table></div>`, { meta: `Attack ×${(fam.DamageUp * fam.OppDefenseDown).toFixed(2)} · Defense ×${(fam.OppDamageDown * fam.DefenseUp).toFixed(2)}` });
 }
 
 // For bindTierPickers() in app.js: `path` is the tier's path, `key` its side's key.
@@ -308,18 +316,14 @@ function copyCard(key) {
   const chosen = copySource[destId(key)];
   const pick = chosen && sources.find(x => x.id === chosen.id);
   if (pick) chosen.rev = pick.rev;
-  return `<div class="card">
-      <h2>Copy from another setup</h2>
-      <p class="muted small">The Rally and Garrison pages keep separate setups. You can copy one into this setup. ${JOB_NAMES[OTHER_JOB]} setups are read as they're saved now and never changed.</p>
-      ${error ? warnBox(`The ${JOB_NAMES[OTHER_JOB]} setups can't be read: ${error}.`) : ''}
-      <div class="row small"><label>Copy from <select data-copysrc="${key}">${opts([['', 'choose…'], ...sources.map(x => [x.id, `${JOB_NAMES[x.job]}: ${x.label}`])], pick ? pick.id : '')}</select></label></div>
+  return panel(`${key}.copy`, 'Copy from another setup', `${error ? warnBox(`The ${JOB_NAMES[OTHER_JOB]} setups can't be read: ${error}.`) : ''}
+      <div class="row"><label>From <select data-copysrc="${key}">${opts([['', 'choose…'], ...sources.map(x => [x.id, `${JOB_NAMES[x.job]}: ${x.label}`])], pick ? pick.id : '')}</select></label></div>
       ${pick ? `${copyPreview(pick.side, sideAt(key))}
       <div class="row small">
-        <button class="ghost small" data-act="copyaccount" data-key="${key}">Copy account stats</button>
-        <button class="ghost small" data-act="copysetup" data-key="${key}">Copy whole setup</button>
-      </div>
-      <p class="muted small"><b>Account stats</b>: default tiers, bonuses, hero stats, gear and passives. <b>Whole setup</b>: also leader heroes, joiners and troops. The territory setting never changes, nor does attacking or defending.${pick.role !== roleOfKey(key) ? ' Capacity isn\'t copied between a rally and a garrison.' : ''}</p>` : ''}
-    </div>`;
+        <button data-act="copyaccount" data-key="${key}">Copy stats only</button>
+        <button data-act="copysetup" data-key="${key}">Copy everything</button>
+        ${help('copying', `Stats only: default tiers, bonuses, hero stats, gear and owned heroes.\nEverything: also leaders, joiners and troops.\n\nThe territory setting stays the same${pick.role !== roleOfKey(key) ? ', and so does the capacity' : ''}. The setup you copy from never changes.`)}
+      </div>` : ''}`);
 }
 
 function copyPreview(from, to) {

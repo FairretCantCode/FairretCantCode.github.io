@@ -3,6 +3,7 @@
 //
 //   const ui = createOcrUI({
 //     esc,                       // HTML escape helper
+//     help(topic, text),         // HTML for a help button
 //     getHeroes: () => heroes,   // {name: {cls, rarity, ...}}
 //     getDestinations,           // () => [{id, label}, ...], read every time, so the list can change
 //     resolveLevel,              // resolveLevel from db.js, or null (levels are then info only)
@@ -32,7 +33,7 @@ function loadCSS() {
   document.head.appendChild(l);
 }
 
-const PART_NAMES = { stats: 'Stats', troops: 'Troop counts', level: 'Troop levels', heroes: 'Heroes + widgets + assumed skills' };
+const PART_NAMES = { stats: 'Stats', troops: 'Troops', level: 'Average levels', heroes: 'Heroes, widgets and skills' };
 const SIDE_NAMES = { left: 'Left side', right: 'Right side' };
 const GEAR_NAMES = ['helmet', 'gloves', 'chest', 'boots'];
 class Stale extends Error {}
@@ -55,7 +56,7 @@ export function parseEdit(path, text) {
   return undefined;
 }
 
-export function createOcrUI({ esc, getHeroes, getDestinations, resolveLevel = null, onApply }) {
+export function createOcrUI({ esc, help = () => '', getHeroes, getDestinations, resolveLevel = null, onApply }) {
   const jobs = {}, mounted = {}, listeners = new WeakMap();
   loadCSS();
 
@@ -70,19 +71,19 @@ export function createOcrUI({ esc, getHeroes, getDestinations, resolveLevel = nu
   const progressOf = (job) => Math.round((job.at + job.progress) / Math.max(1, job.items.length) * 100);
 
   function fileView(it, i, total) {
-    const head = `<h3 style="margin-top:12px">Screenshot ${i + 1}${total > 1 ? ` of ${total}` : ''}</h3><img class="ocr-thumb" src="${esc(it.url)}" alt="Screenshot ${i + 1}">`;
+    const head = `<div class="row ocr-head"><img class="ocr-thumb" src="${esc(it.url)}" alt="Screenshot ${i + 1}"><h3>Screenshot ${i + 1}${total > 1 ? ` of ${total}` : ''}</h3></div>`;
     if (it.error) return `<div class="ocr-file">${head}<p class="danger small">${esc(it.error)}</p></div>`;
     const found = Object.entries(it.found).filter(([, v]) => v).map(([k]) => ({ stats: 'stats', troops: 'troops', heroes: 'heroes' })[k]);
     return `<div class="ocr-file">${head}
-      <p class="small muted">${found.length ? `Found: ${found.join(', ')}. This screenshot's values stay separate from your other screenshots, which may be from different battles. The game's left side isn't always the attacker, so choose where each side goes.` : 'No stats, troops or heroes were found. Try a sharper screenshot, or type the values in.'}</p>
+      <p class="small ${found.length ? 'muted' : 'warn'}">${found.length ? `Found: ${found.join(', ')}` : 'Nothing found. Try a sharper screenshot, or type the values in.'}</p>
       ${it.warnings.map(w => `<p class="small warn">${esc(w)}</p>`).join('')}
       ${Object.entries(it.sides).map(([name, s]) => sideView(s, `${i}.${name}`, SIDE_NAMES[name])).join('')}</div>`;
   }
 
   const mark = (f) => (usable(f) ? 'ok' : f.value == null ? 'missing' : 'review');
   function tip(f) { return [f.confirmed ? 'confirmed by you' : f.status === 'ok' ? 'clear read' : f.value == null ? 'not read' : 'check this', f.confidence && !f.confirmed ? `confidence ${f.confidence}%` : '', f.why].filter(Boolean).join(' · '); }
-  function conf(f) { return f.confirmed ? '✓' : f.status === 'ok' ? `${f.confidence}%` : f.value == null ? 'blank' : `? ${f.confidence}%`; }
-  const confirmBox = (f, path, label) => (f.status !== 'ok' && f.value != null ? `<label class="small ocr-ok"><input type="checkbox" data-ocr-confirm="${path}" aria-label="Confirm ${esc(label)}" ${f.confirmed ? 'checked' : ''}> right</label>` : '');
+  function conf(f) { return f.confirmed ? '✓' : f.status === 'ok' ? '' : f.value == null ? 'blank' : 'check'; }
+  const confirmBox = (f, path, label) => (f.status !== 'ok' && f.value != null ? `<label class="small ocr-ok"><input type="checkbox" data-ocr-confirm="${path}" aria-label="Confirm ${esc(label)}" ${f.confirmed ? 'checked' : ''}> correct</label>` : '');
   function input(f, path, label, width = 72) {
     return `<span class="ocr-cell ${mark(f)}" title="${esc(tip(f))}"><input type="text" inputmode="decimal" class="numfield" style="width:${width}px" data-ocr-field="${path}" value="${esc(f.value ?? '')}" aria-label="${esc(label)}"><small>${esc(conf(f))}</small>${confirmBox(f, path, label)}</span>`;
   }
@@ -100,21 +101,22 @@ export function createOcrUI({ esc, getHeroes, getDestinations, resolveLevel = nu
     return `<div class="card ocr-side"><b>${name}</b>
       ${anyStats ? `<div class="tablewrap"><table class="small"><tr><th></th>${STAT_KEYS.map(k => `<th class="num">${STAT_NAMES[k]} %</th>`).join('')}</tr>
         ${TYPES.map(t => `<tr><td class="t-${t}">${TYPE_NAMES[t]}</td>${STAT_KEYS.map(k => `<td class="num">${input(draft.stats[t][k], `${id}.stats.${t}.${k}`, `${name} ${TYPE_NAMES[t]} ${STAT_NAMES[k]}`)}</td>`).join('')}</tr>`).join('')}</table></div>` : ''}
-      ${anyTroops ? `<div class="tablewrap"><table class="small"><tr><th></th><th class="num">Troops</th><th class="num">Level shown</th><th>TrueGold badge</th></tr>
+      ${anyTroops ? `<div class="tablewrap"><table class="small"><tr><th></th><th class="num">Troops</th><th class="num">Average level</th><th>TrueGold badge</th></tr>
         ${TYPES.map(t => `<tr><td class="t-${t}">${TYPE_NAMES[t]}</td><td class="num">${input(draft.troops[t], `${id}.troops.${t}`, `${name} ${TYPE_NAMES[t]} troops`, 96)}</td>
           <td class="num">${input(draft.level[t], `${id}.level.${t}`, `${name} ${TYPE_NAMES[t]} troop level`, 56)}</td>
           <td><span class="ocr-cell ${mark(draft.tg[t])}" title="${esc(tip(draft.tg[t]))}"><select data-ocr-field="${id}.tg.${t}" aria-label="${esc(`${name} ${TYPE_NAMES[t]} TrueGold badge`)}">${options(tgOpts, draft.tg[t].value)}</select><small>${esc(conf(draft.tg[t]))}</small>${confirmBox(draft.tg[t], `${id}.tg.${t}`, 'TrueGold badge')}</span></td></tr>`).join('')}</table></div>
-        <p class="small muted">Types are in the game's order: Infantry, Cavalry, Archer. The level shown is an average over that type's whole army, not a troop tier. Troop counts are for the whole side: they go in the leader row, and any joiner troops are added on top.</p>
-        <p class="small muted">${resolveLevel ? 'Applying troop levels replaces the troop tiers: for each type applied, the side\'s tier becomes this average and the leader\'s and every joiner\'s own tier is cleared. A type with an unknown badge isn\'t applied until you choose one.' : 'Troop levels and TrueGold badges are for information only in this version, so they can\'t be applied yet.'}</p>` : ''}
+        ${resolveLevel ? '' : '<p class="small muted">Troop levels can\'t be applied in this version.</p>'}` : ''}
       ${heroRows.map(({ type, hero }) => heroView(hero, type, id, name, heroes)).join('')}
-      ${heroRows.length ? '<p class="small muted">Screenshots don\'t show skill levels. Levels marked "assumed" are the highest the stars allow, so change them if the real ones are lower. Gear levels are for information only and aren\'t turned into stats. Applying heroes also turns off a leader preset.</p>' : ''}
-      ${todo.length ? `<details open><summary>Blank or needs checking (${todo.length}). These aren't applied until you fill them in or tick "right".</summary><ul class="small">${todo.map(x => `<li>${esc(x.label)}: ${esc(x.why)}</li>`).join('')}</ul></details>` : ''}
-      <div class="row small ocr-apply">
+      ${heroRows.some(({ hero }) => heroSkills(hero, heroes).assumed.some(Boolean)) ? '<p class="small"><span class="badge warn">assumed</span> Screenshots don\'t show skill levels. These are the highest the stars allow, so lower any that should be lower.</p>' : ''}
+      ${todo.length ? `<details ${s.todoOpen ? 'open' : ''}><summary data-ocr-todo="${id}"><span class="warn">${todo.length} to check.</span> Skipped unless you fill them in or tick "correct".</summary><ul class="small">${todo.map(x => `<li>${esc(x.label)}: ${esc(x.why)}</li>`).join('')}</ul></details>` : ''}
+      <div class="row ocr-apply"><b>Apply</b>
         ${PARTS.map(p => { const off = !has[p] || (p === 'level' && !resolveLevel); return `<label class="chk"><input type="checkbox" data-ocr-part="${id}.${p}" ${s.parts[p] && !off ? 'checked' : ''} ${off ? 'disabled' : ''}> ${PART_NAMES[p]}</label>`; }).join('')}
+        ${help('applying a screenshot', 'Stats: switches this setup to Report totals, so hero stats aren\'t counted twice.\nTroops: totals for the whole side. They go in the leader row, so any joiner troops are added on top.\nHeroes: turns off any leader preset. Screenshots don\'t show skill levels, so check any marked "assumed". Gear is shown for information only.\n\nThe left side isn\'t always the attacker, and each screenshot could be from a different battle, so choose where each side goes.')}
       </div>
-      <div class="row small"><label>Apply to <select data-ocr-dest="${id}">${options([['', 'choose…'], ...getDestinations().map(d => [d.id, d.label])], s.dest)}</select></label>
+      ${has.troops && s.parts.troops ? '<p class="small muted">Troops go in the leader row. Joiner troops are added on top.</p>' : ''}
+      ${has.level && s.parts.level && resolveLevel ? '<p class="note warnbox">Average levels replace this setup\'s tiers, including each player\'s own. A type with an unknown badge is skipped.</p>' : ''}
+      <div class="row"><label>To <select data-ocr-dest="${id}">${options([['', 'choose…'], ...getDestinations().map(d => [d.id, d.label])], s.dest)}</select></label>
         <button type="button" class="primary" data-ocr-apply="${id}" ${getDestinations().some(d => d.id === s.dest) ? '' : 'disabled'}>Apply</button></div>
-      ${anyStats ? '<p class="small muted">Report bonuses already include hero stats and gear, so applying stats also sets "battle-report totals". That way they aren\'t counted twice.</p>' : ''}
       ${s.result ? `<p class="small" role="status">${esc(s.result)}</p>` : ''}</div>`;
   }
 
@@ -125,13 +127,13 @@ export function createOcrUI({ esc, getHeroes, getDestinations, resolveLevel = nu
     const val = (c) => (c?.value != null ? `${c.value}${c.status === 'ok' ? '' : '?'}` : c?.state === 'none' ? 'none' : '—');
     return `<div class="ocr-hero"><b class="t-${type}">${T}</b>
       <label class="small">Hero <span class="ocr-cell ${mark(h.hero)}" title="${esc(tip(h.hero))}"><select data-ocr-field="${p}.hero" aria-label="${esc(`${name} ${T} hero`)}">${options([['', 'Unknown: pick a hero'], ...list.map(n => [n, n])], h.hero.value)}</select><small>${esc(conf(h.hero))}</small></span></label>
-      <span class="small muted">Closest portraits: ${esc(suggest || 'none')}</span>
+      ${usable(h.hero) ? '' : `<span class="small muted">Closest: ${esc(suggest || 'none')}</span>`}
       <div class="row small"><label>Level ${input(h.level, `${p}.level`, `${name} ${T} hero level`, 48)}</label>
         <label>Stars ${input(h.stars, `${p}.stars`, `${name} ${T} stars`, 40)}</label>${h.sub ? `<span class="muted">+${h.sub}/6</span>` : ''}
         <label>Widget ${input(h.widget, `${p}.widget`, `${name} ${T} widget level`, 40)}</label></div>
-      <div class="row small">Expedition skills ${[0, 1, 2].map(i => `<label>${i + 1} <select data-ocr-field="${p}.skills.${i}" aria-label="${esc(`${name} ${T} skill ${i + 1}`)}">${options([['', sk.rule.levels[i] != null ? `${sk.rule.levels[i]} (assumed)` : 'not set'], ...[0, 1, 2, 3, 4, 5].map(n => [n, n])], h.skills[i])}</select>${sk.assumed[i] ? ' <span class="badge warn">assumed</span>' : ''}</label>`).join('')}</div>
-      <p class="small muted">${esc(sk.rule.reason)}</p>
-      <p class="small muted">Gear (info only): ${esc(GEAR_NAMES.map(g => `${g} +${val(h.gear[g]?.plus)}, mastery ${val(h.gear[g]?.mastery)}`).join(' · '))}</p></div>`;
+      <div class="row small" title="${esc(sk.rule.reason)}">Skills ${[0, 1, 2].map(i => `<label>${i + 1} <select data-ocr-field="${p}.skills.${i}" aria-label="${esc(`${name} ${T} skill ${i + 1}`)}">${options([['', sk.rule.levels[i] != null ? `${sk.rule.levels[i]} (assumed)` : 'not set'], ...[0, 1, 2, 3, 4, 5].map(n => [n, n])], h.skills[i])}</select></label>`).join('')}</div>
+      ${!sk.assumed.some(Boolean) && sk.rule.levels.every(l => l == null) ? `<p class="small muted">${esc(sk.rule.reason)}</p>` : ''}
+      <details class="small"><summary>Gear (not applied)</summary>${esc(GEAR_NAMES.map(g => `${g} +${val(h.gear[g]?.plus)}, mastery ${val(h.gear[g]?.mastery)}`).join(' · '))}</details></div>`;
   }
 
   // ---------------- events (delegated on the mounted element) ----------------
@@ -163,7 +165,7 @@ export function createOcrUI({ esc, getHeroes, getDestinations, resolveLevel = nu
       redraw(key); return;
     }
     if (d.ocrConfirm) { const hit = locate(key, d.ocrConfirm); if (hit) { fieldAt(hit.s.draft, hit.rest).confirmed = el.checked; redraw(key); } }
-    if (d.ocrPart) { const hit = locate(key, d.ocrPart); if (hit) hit.s.parts[hit.rest[0]] = el.checked; }
+    if (d.ocrPart) { const hit = locate(key, d.ocrPart); if (hit) { hit.s.parts[hit.rest[0]] = el.checked; redraw(key); } }
     if (d.ocrDest) { const hit = locate(key, d.ocrDest); if (hit) { hit.s.dest = el.value; hit.s.result = ''; redraw(key); } }
   }
   // Redraws without losing keyboard focus (the change event fires before focus moves on).
@@ -176,6 +178,8 @@ export function createOcrUI({ esc, getHeroes, getDestinations, resolveLevel = nu
     });
   }
   function onClick(key, e) {
+    const list = e.target.closest('[data-ocr-todo]');
+    if (list) { const hit = locate(key, `${list.dataset.ocrTodo}.x`); if (hit) hit.s.todoOpen = !hit.s.todoOpen; return; } // stays open after a redraw
     const b = e.target.closest('[data-ocr-apply]');
     if (!b) return;
     const s = locate(key, b.dataset.ocrApply)?.s;

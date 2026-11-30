@@ -8,22 +8,28 @@
 </head>
 <body data-job="rally">
   <header class="top">
-    <div class="brand">
-      <span class="logo" aria-hidden="true">⚔</span>
-      <div>
-        <h1>Rally: break a garrison</h1>
-        <p class="sub">Kingshot Calculator · kingshotsim.com damage formula</p>
+    <h1><span class="logo" aria-hidden="true">⚔</span> <span class="brand-name">Kingshot</span> <span class="visually-hidden">Rally</span></h1>
+    <nav class="jobs" aria-label="Page">
+      <span aria-current="page">Rally</span>
+      <a href="garrison.html" target="kingshot-garrison">Garrison</a>
+    </nav>
+    <span class="spacer"></span>
+    <span id="active-settings" class="chips"></span>
+    <details class="menu">
+      <summary class="btnlike">Settings</summary>
+      <div class="menu-body">
+        <h2>Fight rules <span class="muted small">this page only</span></h2>
+        <label class="field">Server generation <select id="opt-gen"></select></label>
+        <label class="field">Mixed troop tiers <select id="opt-tiermode"><option value="blend">Blend (average)</option><option value="strong">Strongest first</option><option value="weak">Weakest first</option></select></label>
+        <label class="field">Fatigue <small class="muted">−0.01% damage a round, unconfirmed</small> <input type="checkbox" id="opt-fatigue"></label>
+        <h2>Your data</h2>
+        <div class="menu-actions">
+          <button id="btn-export">Export both setups</button>
+          <label class="btnlike">Import…<input type="file" id="btn-import" class="visually-hidden" accept=".json"></label>
+          <button class="ghost danger" id="btn-reset">Reset Rally…</button>
+        </div>
       </div>
-    </div>
-    <a class="joblink" data-job="garrison" href="garrison.html" target="kingshot-garrison">Open the Garrison page <span>Hold against rallies</span></a>
-    <div class="top-actions">
-      <label class="chk" title="Hide heroes from later generations in this page's hero dropdowns and joiner pool">Server gen <select id="opt-gen"></select></label>
-      <label class="chk" title="How a troop type made of several tiers fights. Not published by Kingshot, so compare against your battle reports. Only for this page.">Mixed tiers <select id="opt-tiermode"><option value="blend">Blend (average)</option><option value="strong">Strongest first</option><option value="weak">Weakest first</option></select></label>
-      <label class="chk" title="Speculative: −0.01% damage per round. Only for this page."><input type="checkbox" id="opt-fatigue"> Fatigue</label>
-      <button class="ghost" id="btn-export" title="Saves both setups and your custom heroes in one file">Export</button>
-      <label class="ghost btnlike">Import<input type="file" id="btn-import" class="visually-hidden" accept=".json"></label>
-      <button class="ghost danger" id="btn-reset" title="Resets this page only">Reset Rally</button>
-    </div>
+    </details>
   </header>
 
   <div id="notice" role="status" aria-live="polite"></div>

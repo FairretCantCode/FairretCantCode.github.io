@@ -26,7 +26,7 @@ normally goes back to the page it opened before. Cmd, Ctrl or Shift-clicking wor
 can open another copy.
 
 - **Each page has its own** setups, search settings, joiner pool, waves, casualty settings,
-  results, and its own Server gen, Mixed tiers and Fatigue. It never changes the other job, except
+  results, and its own Settings menu (server generation, mixed tiers and fatigue). It never changes the other job, except
   when you import a file and tick that job.
 - **Only custom heroes are shared.** If you add or delete one, the other page uses the change
   straight away. It refreshes its hero lists only when that won't disturb your typing. Search
@@ -62,7 +62,7 @@ charms.
   chances, casualties, SkillMod families and a round-by-round log.
 - **Find a winning garrison** changes only your garrison: leader trio, joiners and troop split,
   within its capacity, player limits and tiers. It never changes the incoming rallies.
-  - **Labels** are expected value. "Holds all" means a clean hold against every attacker searched.
+  - **Labels** come from average fights. "Holds all" means a clean hold against every attacker searched.
     Otherwise it says "holds X of Y", and names the attackers that beat it and any draws.
   - **Chances:** hold and draw chances come from random fights and are shown separately, so they
     can disagree with a close label.
@@ -73,6 +73,25 @@ charms.
 - **Garrison leader:** only the active leader's stats and heroes count. If a higher-power player
   joins a garrison, they replace the leader. The app doesn't check for this, so enter the active
   leader.
+
+## Interface rules
+Keep the pages short: show what's needed now, and keep the rest one click away.
+- **Explanations** go in a `help(topic, text)` "?" button, not in paragraphs. Keep them short, and
+  say "average fight", not "expected value".
+- **Sections people rarely need** use `panel(id, title, body)`. They start closed, with a short
+  summary (`meta`). They stay as the user left them until the page is reloaded. Use
+  `keepOpen(id)` for a small `<details>`.
+- **Warnings that can change a result or lose data stay visible**, outside closed sections and help.
+  Examples: possible double counting, troops over the capacity, presets in the wrong role,
+  out-of-date results and saving conflicts. `test/ui.test.js` checks several of these.
+- **Hidden settings** that change results also show a label: next to the Settings menu, or on a
+  closed section. Players' own tiers always show if they're set.
+- **Results** start with the answer, then a few main numbers. Put the rest under "Details" or "More
+  numbers". Each tab has one main (gold) button.
+- **Choosing one of a few options** uses `.segmented` radio buttons. Everything works with a
+  keyboard, and nothing scrolls sideways on a 375px-wide phone, except inside a table.
+
+These helpers are in `js/ui/dom.js`.
 
 ## How armies are ranked
 The exact rules are in `js/objectives.js`. Goals are compared in order and never added into one
@@ -225,7 +244,7 @@ own key:
   closes, its last save can't wait for a lock, but it still checks the revision.
 - **Upgrading:** the first time each page opens, it creates its own job from the old save. The
   result is always the same, so it's safe to open both pages at once. The old save becomes the
-  Rally job, and its custom heroes become shared. A new Garrison job only takes its Server gen,
+  Rally job, and its custom heroes become shared. A new Garrison job only takes its server generation,
   Mixed tiers and Fatigue settings. Once the new keys exist, later changes made in the old app
   aren't picked up.
 - **Unreadable data** is copied to another key (ending in `-unreadable`) before anything replaces
@@ -262,7 +281,7 @@ other page is open, it asks which version to keep.
 | `js/migrate.js`, `js/side-upgrade.js` | Job format, filling gaps, the old save, and checking files |
 | `js/storage.js` | Keys, revisions, merging, locks, import and export. No page code |
 | `js/state.js` | This page's job only, saving, unsaved results, and `applySidePatch` |
-| `js/ui/` | One module per tab, plus `dom.js` (shared helpers), `data.js` (notices, conflicts, import, reset) and `ocr-panel.js` (screenshots) |
+| `js/ui/` | One module per tab, plus `dom.js` (shared helpers, including help tips, closed sections and menus), `data.js` (notices, conflicts, import, reset) and `ocr-panel.js` (screenshots) |
 
 ## Data
 | What | Source | File |
@@ -364,17 +383,17 @@ Each legendary leader has a **Widget level** (0 = not owned, up to 10).
   level / 10, as in Absy's code). They only apply in account-only mode, and typed numbers win.
 - **Report totals may already include an active widget skill.** Absy's report importer divides it
   out of the totals, but kingshotsim says hero skills never show in reports. By default the app
-  counts the skill in both modes. If your totals include it, tick "My report totals already include
-  the widget skill" so it isn't counted twice (`side.widgetInReport`). **This is unconfirmed.** A
-  warning shows next to the box whenever it could change a side's result.
+  counts the skill in both modes. If your totals include it, tick "My report already includes
+  the widget skill" so it isn't counted twice (`side.widgetInReport`). **This is unconfirmed.** The
+  box and a warning show whenever it could change a side's result.
 - Kingshotsim presets already include widgets, so levels are ignored with one. Epic and rare leaders
   and joiners never use widgets.
 - **Older saves** start at level 0. Account-only saves always used the level-10 stats, so those are
   kept as typed overrides and results don't change. Clear them to follow the widget level.
 
 ## Stats, hero gear and army count
-- **Stat source** (per side): either *battle-report totals*, where hero stats and gear are already
-  included, or *account only*. With account only, each leader adds to its own troop class:
+- **Troop stats** (per side): either *Report totals*, where hero stats and gear are already
+  included, or *Account only*. With Account only, each leader adds to its own troop class:
   Expedition Atk/Def % from its stars, exclusive-gear Let/HP % for its widget level, and the 4
   hero-gear pieces.
   Helga and Amadeus passives apply account-wide. Hero placeholders are max-star values, so type
@@ -390,7 +409,7 @@ Each legendary leader has a **Widget level** (0 = not owned, up to 10).
 ## Casualties vs deaths
 Fights run until one side has no troops left. Kingshot PvP has no round cap or retreat point;
 only Bear Hunt caps at 10 rounds. So the loser's **casualties** are always 100%. Casualties are
-then split the way battle reports do (`js/casualties.js`, settings on the Simulate tab):
+then split the way battle reports do (`js/casualties.js`, under **Dead and injured** on the Simulate tab):
 - **Rally on a city:** 35% of the attacker's casualties die. Defenders lose nobody until their
   infirmary is full, and the overflow dies (official Kingshot Combat FAQ).
 - **King's Castle / fortress:** all casualties go to the infirmary until it's full.
@@ -400,7 +419,7 @@ then split the way battle reports do (`js/casualties.js`, settings on the Simula
 - **Rally chain:** the target's infirmary fills up across waves.
 
 ## Server generation
-The **Server gen** selector (separate on each page) hides legendary heroes from later generations in every
+**Settings → Server generation** (separate on each page) hides legendary heroes from later generations in every
 hero dropdown and in both joiner pools. Searches also never try them. Epic, rare and custom
 heroes are always shown. A kingshotsim preset isn't offered when one of its leaders is above the
 limit, and every search only uses joiners within it. If a hero you already picked is above the limit, it stays selected and is
@@ -420,11 +439,13 @@ first time, to download Tesseract.js and its English data.
 - `js/ocr-cells.js` reads each value separately, several times with different processing. A value
   is accepted only when the reads agree **and** match the digits and decimal point counted in the
   pixels. Every digit is also compared with the same digit elsewhere in the screenshot.
-- Anything else is flagged or left blank. Flagged values aren't applied until you tick "right" or
+- Anything else is flagged or left blank. Flagged values aren't applied until you tick "correct" or
   type over them, and blanks never overwrite existing values.
 - Stats go by the row's **label**. If the label and the row order disagree, the row is flagged.
   Stats are shown as Attack, Defense, Lethality, Health, and types as Infantry, Cavalry, Archer.
 - Heroes go by their **class badge**, because the game lists infantry, *archer*, cavalry.
+- Gear on a hero page can look like a row of troops. On a hero page without a stats table,
+  `dropFalseTroops` drops that row unless at least one of its counts or levels was read clearly.
 - Unknown layouts use the old text reader, and every value it finds needs confirming. "Left side
   only" and "right side only" read the whole image and keep one side.
 - Each screenshot keeps its own results, because they can be from different battles. You choose
@@ -483,16 +504,16 @@ accepted. **77 means it was skipped** and nothing was tested, so it isn't a pass
 after adding a hero. Each script explains its setup at the top.
 
 ## Troop entry & availability
-- **⇄ Entry** swaps each troop table between *troop counts* and *ratio % + march size*. The
+- **⇄ Troop counts / ⇄ Ratio and march** shows the current format and swaps each troop table between *troop counts* and *ratio % + march size*. The
   other format is always shown on the line underneath (e.g. `= 50% / 20% / 30% · march 200K`).
   Ratios that don't add to 100 are scaled.
-- **Availability for the optimizer** (per leader and joiner row): max Inf/Cav/Arc the player can
+- **Show player details** (for the leader and each joiner): their own troop tiers, max Inf/Cav/Arc the player can
   send, their march size, and which first heroes they can bring. Empty fields mean "exactly what
   they send now / their picked hero".
-- Searches with "Use the real army" and the chain optimizer (for new waves) only use troop splits the
+- Searches with "Use my real army" and the chain optimizer (for new waves) only use troop splits the
   players can actually send. That's an exact check over the per-player caps (`js/army.js`,
   Gale/Hall condition), not just per-type totals.
-- **Joiners → My rally's / garrison's joiners**: the search picks one hero per player from the
+- **Joiners → My rally's / garrison's players**: the search picks one hero per player from the
   heroes they own, at that player's skill level (bipartite matching). If four can't be matched, it
   uses as many as it can.
 - **Use** assigns the chosen heroes to the players who own them and divides the troop mix across

@@ -52,6 +52,70 @@ export function famTable(fam) {
     <tr>${FAMILIES.map(f => `<td class="num">×${fam[f].toFixed(3)}</td>`).join('')}</tr></table></div>`;
 }
 
+// ---------- help tips, collapsible sections and menus ----------
+// "?" button. Click, tap or press Enter to show the text, and Escape or a click elsewhere to close
+// it. For background only: anything that can change a result or lose data must stay visible.
+export const help = (topic, text) => `<button type="button" class="help" data-help="${esc(text)}" aria-label="Help: ${esc(topic)}" aria-expanded="false">?</button>`;
+
+// Card with a heading that opens and closes. `meta` sums it up while it's closed. Once the user
+// opens or closes one, it stays that way when the page redraws (until the page is reloaded).
+// `title`, `meta` and `body` are HTML.
+const panelState = new Map();
+export const panel = (id, title, body, { open = false, meta = '', wide = true } = {}) => `<details class="card panel${wide ? ' wide' : ''}" data-panel="${esc(id)}" ${panelState.get(id) ?? open ? 'open' : ''}>
+    <summary><h2>${title}</h2>${meta ? `<span class="meta">${meta}</span>` : ''}</summary>
+    <div class="panel-body">${body}</div></details>`;
+
+// The same memory for a small <details>: <details ${keepOpen('some.id')}>
+export const keepOpen = (id, open = false) => `data-panel="${esc(id)}" ${panelState.get(id) ?? open ? 'open' : ''}`;
+
+let tip = null; // { el, button }
+function closeTip(refocus) {
+  if (!tip) return;
+  const { el, button } = tip;
+  tip = null;
+  el.remove();
+  button.setAttribute('aria-expanded', 'false');
+  if (refocus) button.focus();
+}
+function openTip(button) {
+  const el = document.createElement('div');
+  el.className = 'tip';
+  el.setAttribute('role', 'status'); // read out when it appears
+  document.body.appendChild(el);
+  el.textContent = button.dataset.help;
+  button.setAttribute('aria-expanded', 'true');
+  tip = { el, button };
+  const b = button.getBoundingClientRect(), t = el.getBoundingClientRect(), gap = 8;
+  const below = b.bottom + gap + t.height <= window.innerHeight;
+  el.style.left = `${Math.max(gap, Math.min(b.left - 12, window.innerWidth - t.width - gap))}px`;
+  el.style.top = `${below ? b.bottom + gap : Math.max(gap, b.top - t.height - gap)}px`;
+}
+
+// Wires all of the above, once per page.
+export function bindDisclosure() {
+  const closeMenus = keep => document.querySelectorAll('details.menu').forEach(m => { if (m !== keep && m.open) m.open = false; });
+  document.addEventListener('click', e => {
+    const button = e.target.closest?.('.help');
+    if (!e.target.closest?.('.tip')) {
+      const same = button && tip?.button === button;
+      closeTip();
+      if (button && !same) openTip(button);
+    }
+    closeMenus(e.target.closest?.('details.menu') || button?.closest('details.menu'));
+    // Clicks (and Enter or Space) on a heading arrive before the section opens or closes.
+    const box = e.target.closest?.('summary')?.parentNode;
+    if (box?.dataset?.panel) panelState.set(box.dataset.panel, !box.open);
+  });
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'Escape') return;
+    if (tip) { closeTip(true); return; }
+    const menu = [...document.querySelectorAll('details.menu')].find(m => m.open);
+    if (menu) { menu.open = false; menu.querySelector('summary').focus(); }
+  });
+  window.addEventListener('resize', () => closeTip());
+  window.addEventListener('scroll', () => closeTip(), true);
+}
+
 // ---------- events and feedback ----------
 // Buttons: <button data-act="name" data-...>. Each module registers its own actions.
 export const actions = Object.create(null);
@@ -69,6 +133,7 @@ export function keepFocus(fn) {
 }
 
 export function toast(msg) {
+  document.querySelectorAll('.toast').forEach(t => t.remove()); // one at a time, newest wins
   const t = document.createElement('div');
   t.className = 'toast';
   t.setAttribute('role', 'status');

@@ -83,7 +83,8 @@ for (const [label, change] of [['manual pool', job => { Object.assign(job.mine, 
     });
     const L = await G.search();
     assert.deepStrictEqual(L.scenario.threats.map(t => t.name), ['Balanced', 'Archers'], 'ticked rallies only');
-    for (const text of ['Worst attacker', 'Troops left', 'Attacker losses', 'Hold chance', 'Draw', 'Smallest size', 'Result (expected value)']) assert.ok(G.out().includes(text), text);
+    for (const text of ['Worst attacker', 'Troops left', 'Attacker losses', 'Hold chance', 'Smallest size', 'in average fights']) assert.ok(G.out().includes(text), text);
+    assert.match(G.out(), /draw \d+%/, 'draw chances are shown next to the hold chance');
     const attackers = G.attackers();
     const x = L.out.results[0];
     assert.ok(L.out.results.length > 3 && x.joiners.length >= 2);
@@ -214,7 +215,9 @@ const strong = job => { Object.assign(job.mine, { cap: 60000, leaderTroops: troo
   for (const id of ['t1', 't2']) { G.set('[data-bind="garrison.active"]', id); G.click('[data-act="addwave"]'); }
   G.set('[data-bind="garrison.chain.waves.1.reinforceTroops.inf"]', '2K');
   const text = G.$('#tab-chain').textContent;
-  assert.match(text, /can't be rebuilt between waves/); assert.match(text, /lost troops aren't replaced/); assert.match(text, /Only add reinforcements you know can arrive/);
+  const helpText = G.$$('#tab-chain [data-help]').map(b => b.dataset.help).join(' ');
+  assert.match(text, /Only add reinforcements you know can arrive/, 'always visible');
+  assert.match(helpText, /can't be rebuilt between waves/); assert.match(helpText, /lost troops aren't replaced/);
   G.click('[data-act="searchwaves"]');
   await until(() => G.S.session.lastSearch, 'waves');
   const L = G.S.session.lastSearch, x = L.out.results[0];

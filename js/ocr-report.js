@@ -203,6 +203,18 @@ const emptySide = () => ({
   stats: Object.fromEntries(TYPES.map(t => [t, {}])), troops: {}, level: {}, tg: {}, heroes: {},
 });
 
+// Gear tiles on a hero page can look like a row of troops. On a hero page without a stats table, a
+// troop row only counts if at least one of its counts or levels was read clearly.
+export function dropFalseTroops(found, sides, warnings) {
+  if (!found.troops || !found.heroes || found.stats) return false;
+  const real = SIDES.some(s => TYPES.some(t => sides[s].troops[t]?.status === 'ok' || sides[s].level[t]?.status === 'ok'));
+  if (real) return false;
+  found.troops = false;
+  for (const s of SIDES) Object.assign(sides[s], { troops: {}, level: {}, tg: {} });
+  for (let i = warnings.length - 1; i >= 0; i--) if (/three troop types/.test(warnings[i])) warnings.splice(i, 1);
+  return true;
+}
+
 // ocr(bytes, {psm, chars}) -> {text, confidence}
 // -> { found: {stats, troops, heroes}, sides: {left, right}, warnings: [] }
 export async function readReport(img, ocr, { heroes = {}, onProgress } = {}) {
@@ -224,6 +236,7 @@ export async function readReport(img, ocr, { heroes = {}, onProgress } = {}) {
   crossCheckDigits(heroList.map(h => h.level));
   crossCheckDigits(heroList.flatMap(h => [h.widget, ...Object.values(h.gear).map(g => g.plus)]));
   crossCheckDigits(heroList.flatMap(h => Object.values(h.gear).map(g => g.mastery)));
+  dropFalseTroops(found, sides, warnings);
   onProgress?.(1);
   return { found, sides, warnings };
 }

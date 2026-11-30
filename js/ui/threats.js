@@ -4,7 +4,7 @@ import { marchTroops } from '../engine.js';
 import { fightSide } from '../roles.js';
 import { presetWarning } from '../presets.js';
 import { clone } from '../roles.js';
-import { $, fmt, esc, sum, numIn, keepFocus, registerActions, toast, trioNames } from './dom.js';
+import { $, fmt, esc, sum, numIn, help, keepFocus, registerActions, toast, trioNames } from './dom.js';
 import { renderSide } from './side.js';
 
 export function renderThreats() {
@@ -13,10 +13,9 @@ export function renderThreats() {
   keepFocus(() => {
     $('#tab-enemy').innerHTML = `
     <div class="card">
-      <h2>Rallies that might hit you</h2>
-      <p class="muted small">Add every rally you might face. Tick the ones that count for "All ticked rallies" on "Find a winning garrison". Each is a separate fight against your full garrison. For rallies that land one after another, use "Hold successive rallies". Weights are optional (blank = 1): they change the averages, not the worst case.</p>
+      <h2>Rallies that might hit you ${help('incoming rallies', 'Add each rally you might face. Ticked rallies are used when you search for a garrison to hold against all of them. Each one fights your full garrison.\n\nFor rallies that land one after another, use Hold successive rallies.\n\nWeight is optional. A higher weight counts more in averages, but never changes the worst case.')}</h2>
       <div class="tablewrap"><table class="small">
-        <tr><th>Edit</th><th>Name</th><th>Counts</th><th class="num">Weight</th><th>Leaders</th><th class="num">Troops</th><th></th></tr>
+        <tr><th></th><th>Name</th><th>Include</th><th class="num">Weight</th><th>Leaders</th><th class="num">Troops</th><th></th></tr>
         ${threats.map((t, i) => `<tr class="${t.id === cur.id ? 'selected' : ''}">
           <td><button class="ghost small" data-act="editthreat" data-id="${t.id}" aria-pressed="${t.id === cur.id}">${t.id === cur.id ? 'Editing' : 'Edit'}</button></td>
           <td><input type="text" data-bind="garrison.threats.${i}.name" data-rename value="${esc(t.name)}" aria-label="Rally name"></td>
@@ -29,9 +28,9 @@ export function renderThreats() {
             <button class="icon danger" data-act="rmthreat" data-id="${t.id}" title="Remove this rally" aria-label="Remove this rally" ${threats.length < 2 ? 'disabled' : ''}>✕</button>
           </td></tr>`).join('')}
       </table></div>
-      <div class="row" style="margin-top:8px"><button data-act="addthreat">+ Add a rally</button></div>
+      <div class="row" style="margin-top:8px"><button data-act="addthreat">+ Rally</button></div>
     </div>
-    <h2 class="section">Editing: <span data-threat-title>${esc(cur.name)}</span></h2>
+    <h2 class="section">Editing <span data-threat-title>${esc(cur.name)}</span></h2>
     <div id="threat-editor"></div>`;
   });
   renderSide(enemyKey());

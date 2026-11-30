@@ -13,3 +13,9 @@
 .ocr-hero { border-top: 1px solid var(--line); padding: 8px 0; }
 .ocr-hero select { max-width: 100%; }
 .ocr-apply { margin: 8px 0; }
+
+.ocr-head { margin: 12px 0 4px; }
+.ocr-head h3 { margin: 0; }
+.ocr-thumb { height: 48px; }
+.ocr-side > .small { margin: 8px 0; }
+.ocr-cell small { font-size: 12px; }

@@ -8,7 +8,7 @@ import { fightView, threatSummary } from '../objectives.js';
 import { DEFAULT_SEED } from '../solver.js';
 import { presetWarning } from '../presets.js';
 import { state, save, job, session, heroes, simOpts } from '../state.js';
-import { $, fmt, pct, esc, sum, tname, numIn, opts, famTable, keepFocus, registerActions, toast } from './dom.js';
+import { $, fmt, pct, esc, sum, tname, numIn, opts, famTable, help, panel, keepOpen, keepFocus, registerActions, toast } from './dom.js';
 import { warnBox } from './side.js';
 
 const MC_RUNS = 400;
@@ -25,22 +25,23 @@ const fightNames = () => currentFight().names;
 
 function armyCard(r, F) {
   const af = armyFactors(r.start[0], r.start[1]);
-  const mA = marchTroops(F.attacker), mD = marchTroops(F.target);
   const mixOf = side => perTroopStats(side);
   const mixLine = (pt, t) => Object.entries(pt[t].mix).sort((a, b) => b[1] - a[1]).map(([tier, fr]) => `${tierLabel(tier)} ${fmt(fr * 100, 0)}%`).join(' · ');
   const ptA = mixOf(F.attacker), ptD = mixOf(F.target);
   const row = (label, n, f, pt) => `<tr><td>${label}</td>${TYPES.map(t => `<td class="num">${fmt(n[t])}<div class="small muted">AF ${fmt(f[t])}</div>${n[t] ? `<div class="small muted">${mixLine(pt, t)}</div>` : ''}</td>`).join('')}<td class="num"><b>${fmt(sum(n))}</b></td></tr>`;
-  return `<div class="card wide">
-    <h2>Army count</h2>
-    <div class="tablewrap"><table>
+  return panel('sim.army', 'Armies', `<div class="tablewrap"><table>
       <tr><th></th>${TYPES.map(t => `<th class="num">${tname(t)}</th>`).join('')}<th class="num">Total</th></tr>
       ${F.mineFirst([row(esc(F.names[0]), r.start[0], af.att, ptA), row(esc(F.names[1]), r.start[1], af.def, ptD)]).join('')}
     </table></div>
-    <p class="small">armyMin = min(${fmt(sum(r.start[0]))}, ${fmt(sum(r.start[1]))}) = <b class="mono">${fmt(af.armyMin)}</b>, fixed at fight start. Each squad's round-0 army factor (AF) = √(squad × armyMin).
-      ${mA.rejected > 0 ? `<br><span class="danger">${fmt(mA.rejected)} ${esc(F.names[0])} troops are over the rally cap and don't march.</span>` : ''}
-      ${mD.rejected > 0 ? `<br><span class="danger">${fmt(mD.rejected)} ${esc(F.names[1])} troops are over the garrison cap and don't fight.</span>` : ''}</p>
-    <p class="small muted">Why more troops don't scale 1:1: your damage grows with √(your squad × armyMin). Once your total passes the enemy's, armyMin stops growing, so doubling your army gives about +41% damage, not +100%. Your troops still matter as the HP pool the enemy has to chew through.</p>
-  </div>`;
+    <p class="small">Smaller army (armyMin): <b class="mono">${fmt(af.armyMin)}</b> ${help('army factor', 'Army factor (AF) = √(troops of that type × armyMin). It\'s shown here for the first round. armyMin is the size of the smaller army when the fight starts, and it doesn\'t change.\n\nOnce your army is the larger one, doubling it adds about 41% damage, not 100%. The extra troops still help you survive longer.')}</p>`,
+  { meta: `${F.mineFirst([fmt(sum(r.start[0])), fmt(sum(r.start[1]))]).join(' vs ')} troops` });
+}
+// Shown even when the Armies section is closed: these troops don't fight.
+function overCap(F) {
+  return [[F.attacker, F.names[0]], [F.target, F.names[1]]].map(([side, name]) => {
+    const m = marchTroops(side);
+    return m.rejected > 0 ? warnBox(`${name}: ${fmt(m.rejected)} troops are over the capacity and don't fight.`) : '';
+  }).join('');
 }
 
 // ---------------- simulate ----------------
@@ -59,7 +60,7 @@ export function renderSim() {
   const A = prepareSide(F.attacker, H);
   const D = prepareSide(F.target, H);
   if (!sum(A.troops) || !sum(D.troops)) {
-    keepFocus(() => { el.innerHTML = `${garrison ? threatPicker(F) : ''}<div class="card"><p>Add troops to both ${esc(F.names[0])} and ${esc(F.names[1])} first.</p></div>`; });
+    keepFocus(() => { el.innerHTML = `${garrison ? threatPicker(F) : ''}<div class="card empty"><p>Add troops to both ${esc(F.names[0])} and ${esc(F.names[1])} first.</p></div>`; });
     return;
   }
   const r = simulate(A, D, { ...simOpts(), log: true });
@@ -87,48 +88,45 @@ export function renderSim() {
   <div class="grid">
     ${[presetWarning(F.attacker, 'rally'), presetWarning(F.target, 'garrison')].map((w, i) => (w ? `<div class="wide">${warnBox(`${F.names[i]}: ${w}`)}</div>` : '')).join('')}
     <div class="card wide">
-      <div class="verdict ${verdict[0]}">${esc(verdict[1])} <span class="small" style="font-weight:400">(expected-value fight, ${r.rounds} rounds)</span></div>
+      <div class="verdict ${verdict[0]}">${esc(verdict[1])} <span class="small" style="font-weight:400">average fight, ${r.rounds} rounds</span></div>
+      ${overCap(F)}
       <div class="kpis">
         ${chances.map(([k, v]) => `<div class="kpi"><div class="k">${k}</div><div class="v">${pct(v, 1)}</div></div>`).join('')}
         ${mc.timeoutRate ? `<div class="kpi"><div class="k">No result</div><div class="v">${pct(mc.timeoutRate, 1)}</div></div>` : ''}
         <div class="kpi"><div class="k">Your troops left</div><div class="v">${fmt(view.ownLeft)}</div></div>
         <div class="kpi"><div class="k">Your casualties</div><div class="v">${fmt(r.lost[me])}</div></div>
-        <div class="kpi"><div class="k">Enemy casualties</div><div class="v">${fmt(r.lost[foe])}</div></div>
-        <div class="kpi"><div class="k">Casualty trade (theirs / yours)</div><div class="v">${fmt(r.lost[me] ? r.lost[foe] / r.lost[me] : Infinity, 2)}</div></div>
-        <div class="kpi"><div class="k">Dead: you / them</div><div class="v" id="kpi-dead"></div></div>
-        <div class="kpi"><div class="k">SkillMod: your hit</div><div class="v">×${r.skillMod[me].toFixed(3)}</div></div>
-        <div class="kpi"><div class="k">SkillMod: their hit</div><div class="v">×${r.skillMod[foe].toFixed(3)}</div></div>
+        <div class="kpi"><div class="k">Enemy troops left</div><div class="v">${fmt(view.foeLeft)}</div></div>
       </div>
-      <p class="small muted" style="margin-top:8px">The verdict is one expected-value fight, where chance skills, cavalry bypass (20%) and archer volley (10%) count as averages. The chances come from ${MC_RUNS} fights that roll them each round, with a fixed seed so they don't change between visits. Near 50%, trust the chances, not the verdict. A draw means both sides are wiped out, so it counts as neither a win nor a hold.</p>
+      <div class="row" style="margin-top:10px">
+      <details ${keepOpen('sim.more')}><summary>More numbers</summary><div class="kpis minor">
+        <div class="kpi"><div class="k">Enemy casualties</div><div class="v">${fmt(r.lost[foe])}</div></div>
+        <div class="kpi"><div class="k">Casualties, theirs / yours</div><div class="v">${fmt(r.lost[me] ? r.lost[foe] / r.lost[me] : Infinity, 2)}</div></div>
+        <div class="kpi"><div class="k">Dead: you / them</div><div class="v" id="kpi-dead"></div></div>
+        <div class="kpi"><div class="k">Your skill strength</div><div class="v">×${r.skillMod[me].toFixed(3)}</div></div>
+        <div class="kpi"><div class="k">Their skill strength</div><div class="v">×${r.skillMod[foe].toFixed(3)}</div></div>
+      </div></details>
+      <span class="spacer"></span><span class="small muted">How to read this</span> ${help('reading the result', `The result at the top and the troop numbers come from one average fight, where skills that trigger by chance count as averages. The percentages come from ${MC_RUNS} fights with random triggers.\n\nNear 50%, go by the percentages, not the result at the top. In a draw, both sides are wiped out. It isn't a win or a hold.`)}
+      </div>
     </div>
-    ${garrison ? threatTable(H) : ''}
+    ${garrison && state.garrison.threats.length > 1 ? threatTable(H) : ''}
     ${armyCard(r, F)}
-    ${casualtyCard()}
-    <div class="card">
-      <h2>Casualties by troop type</h2>
-      <div class="tablewrap"><table>
+    ${panel('sim.types', 'Casualties by troop type', `<div class="tablewrap"><table>
         <tr><th></th>${TYPES.map(t => `<th class="num">${tname(t)}</th>`).join('')}</tr>${rows}
-      </table></div>
-    </div>
-    <div class="card">
-      <h2>SkillMod families</h2>
-      ${F.mineFirst([[F.names[0], A], [F.names[1], D]]).map(([n, P]) => `<h3 style="margin-top:10px">${esc(n)}</h3>${famTable(P.expFam)}`).join('')}
-      <p class="small muted">A hit = (attacker's DamageUp × OppDefenseDown) / (defender's OppDamageDown × DefenseUp).</p>
-    </div>
-    <div class="card wide">
-      <details open><summary>Round-by-round (first 40 rounds)</summary>
-      <div class="tablewrap"><table class="small">
+      </table></div>`)}
+    ${casualtyCard()}
+    ${panel('sim.skills', 'Skill strength', `${F.mineFirst([[F.names[0], A], [F.names[1], D]]).map(([n, P]) => `<h3 style="margin-top:10px">${esc(n)}</h3>${famTable(P.expFam)}`).join('')}
+      <p class="small muted">Strength of a hit = (attacker's DamageUp × OppDefenseDown) ÷ (defender's OppDamageDown × DefenseUp)</p>`, { meta: `×${r.skillMod[me].toFixed(2)} vs ×${r.skillMod[foe].toFixed(2)}` })}
+    ${panel('sim.rounds', 'Round by round', `<div class="tablewrap"><table class="small">
         <tr><th>Rd</th><th>Hits (from → to: deaths)</th><th class="num">You left</th><th class="num">Enemy left</th></tr>
         ${r.history.slice(0, 40).map(h => `<tr><td>${h.round}</td><td>${h.hits.map(x => `<span class="${x.side === foe ? 'muted' : ''}">${x.side === foe ? 'E' : 'Y'}·<span class="t-${x.from}">${x.from}</span>→<span class="t-${x.to}">${x.to}</span>${COUNTERS[x.from] === x.to ? '⁺' : ''}: ${fmt(x.deaths)}</span>`).join(' · ')}</td><td class="num">${fmt(sum(h.after[me]))}</td><td class="num">${fmt(sum(h.after[foe]))}</td></tr>`).join('')}
       </table></div>
-      <p class="small muted">Y = your squad, E = enemy squad, ⁺ = type counter (+10%).</p></details>
-    </div>
+      <p class="small muted">Y = you, E = enemy, ⁺ = +10% for countering that type</p>`, { meta: r.rounds > 40 ? `first 40 of ${r.rounds}` : `${r.rounds} rounds` })}
   </div>`;
   });
   refreshCasualties();
 }
 
-const threatPicker = F => `<div class="row toolbar"><label>Incoming rally to simulate
+const threatPicker = F => `<div class="row toolbar"><label>Incoming rally
   <select data-bind="garrison.simThreat" data-rerender-sim>${opts(state.garrison.threats.map(t => [t.id, t.name || 'Unnamed rally']), F.threat.id)}</select></label></div>`;
 
 // Every incoming rally against the full garrison, each as a separate fight.
@@ -143,11 +141,10 @@ function threatTable(H) {
   const counted = rows.filter(x => x.t.on && x.r);
   const s = counted.length ? threatSummary(counted.map(x => x.r), counted.map(x => x.t.weight)) : null;
   return `<div class="card wide">
-      <h2>Against every incoming rally</h2>
-      <p class="small muted">Each rally hits your full garrison. Rallies that arrive one after another are on the "Hold successive rallies" tab.
-        ${s ? ` Your garrison holds against <b>${s.heldCount} of ${s.total}</b> ticked rallies (expected value). Hardest: <b>${esc(counted[s.worst].t.name)}</b>.` : ''}</p>
+      <h2>All incoming rallies ${help('all incoming rallies', 'Each rally fights your full garrison. Results come from average fights, and the chances come from random ones.')}</h2>
+      ${s ? `<p>Holds <b>${s.heldCount} of ${s.total}</b> included rallies. Hardest: <b>${esc(counted[s.worst].t.name)}</b></p>` : ''}
       <div class="tablewrap"><table class="small">
-        <tr><th>Rally</th><th>In threat list</th><th>Expected value</th><th class="num">Your troops left</th><th class="num">Attackers left</th><th class="num">Hold chance</th><th class="num">Draw</th><th class="num">Falls</th></tr>
+        <tr><th>Rally</th><th>Included</th><th>Result</th><th class="num">Your troops left</th><th class="num">Attackers left</th><th class="num">Hold chance</th><th class="num">Draw</th><th class="num">Falls</th></tr>
         ${rows.map(({ t, r, v, mc }) => `<tr><td>${esc(t.name)}</td><td>${t.on ? 'yes' : '<span class="muted">no</span>'}</td>${r
     ? `<td>${outcomeBadge(v, ['holds', 'falls'])}</td><td class="num">${fmt(v.ownLeft)}</td><td class="num">${fmt(v.foeLeft)}</td><td class="num">${pct(mc.holdRate)}</td><td class="num">${pct(mc.drawRate)}</td><td class="num">${pct(mc.winRate)}</td>`
     : '<td colspan="6" class="muted">no troops entered</td>'}</tr>`).join('')}
@@ -160,10 +157,8 @@ function casualtyCard() {
   const c = job().casualty;
   const C = state.mode, names = fightNames();
   const custom = c.type === 'custom';
-  return `<div class="card wide">
-    <h2>Casualties → dead / injured</h2>
-    <p class="small muted">The fight runs until one side has no troops left: Kingshot PvP has no round cap or retreat point, so the loser's <b>casualties</b> are 100%. A casualty isn't a death, though. Battle reports split casualties into <b>dead</b>, <b>severely injured</b> (go to the infirmary), and <b>lightly injured</b> (come back on their own). Official rules: when attacking a city, 35% of the attacker's casualties die. Defenders lose nobody until their infirmary is full. The Enlistment Office saves 70% of the attacker's infirmary overflow.</p>
-    <div class="row small" style="margin:8px 0">
+  return panel('sim.casualties', 'Dead and injured', `
+    <div class="row small" style="margin:8px 0">${help('dead and injured', 'The losing army\'s casualties are always 100%, but not all of them die. Reports split them into dead, severely injured (sent to the infirmary) and lightly injured (these recover on their own).\n\nAttacking a city: 35% of the attacker\'s casualties die.\nDefending: nobody dies until the infirmary is full.\nThe Enlistment Office saves 70% of the attackers who don\'t fit in the infirmary.\n\nThis never affects who wins or how searches are ranked.')}
       <label>Battle type <select data-bind="${C}.casualty.type" data-rerender-sim>${opts(Object.entries(CASUALTY_PRESETS).map(([k, v]) => [k, v.label]), c.type)}</select></label>
       <label>Attacker dead % ${numIn(`${C}.casualty.attDeadPct`, `style="width:60px" ${custom ? '' : 'disabled'}`)}</label>
       <label>Defender dead % ${numIn(`${C}.casualty.defDeadPct`, `style="width:60px" ${custom ? '' : 'disabled'}`)}</label>
@@ -172,11 +167,10 @@ function casualtyCard() {
     <div class="row small" style="margin-bottom:8px">
       <label title="Combined free infirmary beds of everyone in the rally">${esc(names[0])} infirmary space ${numIn(`${C}.casualty.attInfirmary`, 'placeholder="unlimited" style="width:100px"')}</label>
       <label>${esc(names[1])} infirmary space ${numIn(`${C}.casualty.defInfirmary`, 'placeholder="unlimited" style="width:100px"')}</label>
-      <label class="chk"><input type="checkbox" data-bind="${C}.casualty.enlistment" ${c.enlistment ? 'checked' : ''}> Enlistment Office (saves ${esc(c.enlistSavePct)}% of the attacker's overflow)</label>
+      <label class="chk"><input type="checkbox" data-bind="${C}.casualty.enlistment" ${c.enlistment ? 'checked' : ''}> Enlistment Office (attacker)</label>
     </div>
     <div id="cas-out"></div>
-    <details style="margin-top:8px"><summary>Calibrate from one of your battle reports</summary>
-      <p class="small muted">Enter one side's numbers from a real report. The dead % and lightly-injured % are computed from them.</p>
+    <details style="margin-top:8px" ${keepOpen('sim.calib')}><summary>Work out the percentages from a battle report</summary>
       <div class="row small">
         <label>Dead ${numIn(`${C}.calib.dead`, 'style="width:90px"')}</label>
         <label>Severely injured ${numIn(`${C}.calib.severe`, 'style="width:90px"')}</label>
@@ -185,8 +179,7 @@ function casualtyCard() {
         <button class="ghost small" data-act="calib" data-to="att">Use for attacker</button>
         <button class="ghost small" data-act="calib" data-to="def">Use for defender</button>
       </div>
-    </details>
-  </div>`;
+    </details>`);
 }
 
 export function refreshCasualties() {
@@ -201,8 +194,8 @@ export function refreshCasualties() {
     <tr><th></th><th class="num">Casualties</th><th class="num">Dead</th><th class="num">Severely injured</th><th class="num">Lightly injured</th><th class="num">Saved by Enlistment</th><th class="num">Survivors</th></tr>
     ${(mine === 'att' ? [0, 1] : [1, 0]).map(i => row(esc(names[i]), i ? f.def : f.att, i)).join('')}
   </table></div>
-  <p class="small">Permanent losses: you <b>${fmt(f[mine].dead)}</b>, them <b>${fmt(f[foe].dead)}</b>${mine === 'att' && f.deadTrade != null ? ` · dead trade ${fmt(f.deadTrade, 2)}` : ''}.
-    ${!f.def.dead && lastSim.lost[1] ? '<span class="muted">The garrison loses no one for good unless its infirmary overflows, so enter its infirmary space to see real losses.</span>' : ''}</p>`;
+  ${mine === 'att' && f.deadTrade != null ? `<p class="small">Dead, theirs / yours: ${fmt(f.deadTrade, 2)}</p>` : ''}
+  ${!f.def.dead && lastSim.lost[1] ? '<p class="small muted">Enter the garrison\'s infirmary space to see how many of its troops die.</p>' : ''}`;
   const k = $('#kpi-dead'); if (k) k.textContent = `${fmt(f[mine].dead)} / ${fmt(f[foe].dead)}`;
   const cal = calibrate(job().calib); const co = $('#calib-out');
   if (co) co.textContent = cal ? `→ dead ${cal.deadPct}% · light ${cal.lightPct}%` : '';

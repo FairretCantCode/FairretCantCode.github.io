@@ -10,7 +10,7 @@ import {
   save, getPath, setPath, job, sideAt, rowPath, SIDE_KEY, enemyKey, exportText,
   dropResults, onReplace, onSidePatched, onSaveStatus, onHeroesChanged,
 } from './state.js';
-import { $, esc, opts, actions, keepFocus, toast, MAX_GEN } from './ui/dom.js';
+import { $, esc, opts, actions, keepFocus, toast, bindDisclosure, MAX_GEN } from './ui/dom.js';
 import { view, nav, TABS, currentSide } from './ui/view.js';
 import { bindTierPickers } from './ui-troops.js';
 import { renderSide, refreshSide, chooseCopySource, tierChanged } from './ui/side.js';
@@ -75,6 +75,9 @@ function syncHeader() {
   $('#opt-gen').value = String(+job().maxGen || 0);
   $('#opt-tiermode').value = job().tierMode || 'blend';
   $('#opt-fatigue').checked = !!job().fatigue;
+  // Settings are in a menu, so any that change results are also shown next to it.
+  const on = [+job().maxGen ? `Up to Gen ${+job().maxGen}` : '', { strong: 'Strongest tier first', weak: 'Weakest tier first' }[job().tierMode], job().fatigue ? 'Fatigue on' : ''];
+  $('#active-settings').innerHTML = on.filter(Boolean).map(t => `<span class="badge gold">${t}</span>`).join('');
 }
 
 // ---------------- custom heroes changed in the other window ----------------
@@ -176,7 +179,7 @@ document.addEventListener('click', e => {
 // ---------------- header ----------------
 // These are saved for this page's job only. They change every fight, so earlier results no longer
 // apply.
-function settingChanged(msg) { dropResults(); save(); keepFocus(renderCurrent); toast(msg); }
+function settingChanged(msg) { dropResults(); save(); syncHeader(); keepFocus(renderCurrent); toast(msg); }
 $('#opt-gen').addEventListener('change', e => { job().maxGen = +e.target.value; settingChanged(job().maxGen ? `Showing heroes up to Gen ${job().maxGen}` : 'Showing all generations'); });
 $('#opt-tiermode').addEventListener('change', e => {
   job().tierMode = e.target.value;
@@ -211,6 +214,7 @@ onSidePatched(() => { if (view.tab !== 'db') renderCurrent(); });
 onSaveStatus(renderNotice);
 onHeroesChanged(() => { toast('Custom heroes were updated from another window'); redrawWaiting = true; redrawIfSafe(); });
 bindOcr({ currentSide });
+bindDisclosure();
 // Once, for every side's tier pickers.
 bindTierPickers(document, { getPath, onChange: tierChanged, onError: r => toast(`Not supported: ${r}`) });
 syncHeader();

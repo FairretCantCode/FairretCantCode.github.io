@@ -39,7 +39,7 @@ export function presetWarning(side, role) {
 // Options for the leader card: 'none', the presets that fit, and the current choice if it doesn't.
 export function presetOptions(role, current, o) {
   const list = Object.entries(LEADER_PRESETS).filter(([id]) => presetAllowed(id, role, o))
-    .map(([id, p]) => [id, id === 'none' ? 'No — use the heroes above' : p.label]);
+    .map(([id, p]) => [id, id === 'none' ? 'None' : p.label]);
   if (current && !list.some(([id]) => id === current)) {
     const label = LEADER_PRESETS[current]?.label || `${current} (unknown: no effect)`;
     list.push([current, !LEADER_PRESETS[current] ? label : presetFitsRole(current, role)

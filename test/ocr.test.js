@@ -9,7 +9,7 @@ import { heroesInDisplayOrder, STAT_KEYS, STAT_NAMES, statRowOrder } from '../js
 import { components, crop, inkMap, resize, toPGM } from '../js/ocr-image.js';
 import { cellShape, combineReads, crossCheckDigits, parseCell, readCell, shapeAgrees, textLine } from '../js/ocr-cells.js';
 import { countStars, findGear, findStatGrid, findTroopStrips, GEAR_SLOTS } from '../js/ocr-layout.js';
-import { assignStatRows, parseLabel, readReport } from '../js/ocr-report.js';
+import { assignStatRows, dropFalseTroops, parseLabel, readReport } from '../js/ocr-report.js';
 import { GRID, MATCH, matchHero } from '../js/hero-match.js';
 import { assumedSkillLevels } from '../js/skill-rule.js';
 import { applyPatch, buildPatch, heroSkills, issues, makeDraft } from '../js/ocr-patch.js';
@@ -435,6 +435,32 @@ await test('OCR calls wait their turn, so each uses its own settings', async () 
   const ocr = await makeOcr(worker, b => b);
   const out = await Promise.allSettled(['ab', 'cd', 'fail', 'ab'].map(chars => ocr([], { psm: '7', chars })));
   assert.deepEqual(out.map(o => o.value?.text ?? 'failed'), ['ab', 'cd', 'failed', 'ab']);
+});
+await test('gear on a hero page is not mistaken for troops, but a real troop row is kept', () => {
+  const cell = (value, status) => ({ value, status });
+  const make = (count, level) => {
+    const side = () => ({ troops: { inf: count }, level: { inf: level }, tg: { inf: { state: 'absent' } }, heroes: { inf: { hero: 1 } } });
+    return { left: side(), right: side() };
+  };
+  const doubtful = () => make(cell(3, 'review'), cell(null, 'missing'));
+  const warnings = ["The left side doesn't show three troop types, so its troops were left out.", 'Another warning'];
+  const found = { stats: false, troops: true, heroes: true }, sides = doubtful();
+  assert.equal(dropFalseTroops(found, sides, warnings), true);
+  assert.equal(found.troops, false);
+  assert.deepEqual(warnings, ['Another warning']);
+  for (const s of ['left', 'right']) assert.deepEqual([sides[s].troops, sides[s].level, sides[s].tg, sides[s].heroes], [{}, {}, {}, { inf: { hero: 1 } }]);
+  // Kept: a clear count or level on either side, a report page, or a page with no heroes.
+  const right = { left: doubtful().left, right: make(cell(null, 'missing'), cell(8.4, 'ok')).right };
+  for (const [f, s] of [
+    [{ stats: false, troops: true, heroes: true }, make(cell(12345, 'ok'), cell(null, 'missing'))],
+    [{ stats: false, troops: true, heroes: true }, right],
+    [{ stats: true, troops: true, heroes: true }, doubtful()],
+    [{ stats: false, troops: true, heroes: false }, doubtful()],
+  ]) {
+    const before = JSON.stringify([f, s]);
+    assert.equal(dropFalseTroops(f, s, []), false);
+    assert.equal(JSON.stringify([f, s]), before);
+  }
 });
 await test('the browser module loads Tesseract at one exact version, and no OCR module uses browser storage', () => {
   const read = f => readFileSync(new URL(`../js/${f}`, import.meta.url), 'utf8');

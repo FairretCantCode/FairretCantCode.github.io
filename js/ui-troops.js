@@ -78,7 +78,7 @@ export function bindTierPickers(root, { getPath, onChange, onError }) {
 }
 
 export function tgSkillToggle(key, side) {
-  return `<label class="chk small" title="Turns off the TG3/TG5/TG8 troop skills and the TG8 +4% stats. TG base stats stay."><input type="checkbox" data-bind="${key}.tgSkills" ${side.tgSkills !== false ? 'checked' : ''}> TrueGold troop skills (TG3+)</label>`;
+  return `<label class="chk small" title="Turns off the TG3/TG5/TG8 troop skills and the TG8 +4% stats. TG base stats stay."><input type="checkbox" data-bind="${key}.tgSkills" ${side.tgSkills !== false ? 'checked' : ''}> TrueGold troop skills (TG3 and up)</label>`;
 }
 
 // ---------- widgets ----------
@@ -86,7 +86,7 @@ export function widgetSelect(key, t, side, hero) {
   const L = side.leaders[t];
   if (hero?.rarity !== 'legendary' || !WIDGETS[L.hero]) return '<span class="muted">none</span>';
   const off = side.leaderPreset !== 'none';
-  const levels = Array.from({ length: MAX_WIDGET + 1 }, (_, i) => [i, i || '0 (not owned)']);
+  const levels = Array.from({ length: MAX_WIDGET + 1 }, (_, i) => [i, i || 'None']);
   return `<select data-bind="${key}.leaders.${t}.widget" data-num data-rerender="${key}" aria-label="${TYPE_NAMES[t]} widget level" ${off ? 'disabled title="The preset already includes widgets"' : ''}>${options(levels, widgetLevel(L.widget))}</select>`;
 }
 const WIDGET_STAT = { 101: 'let', 102: 'atk', 112: 'def', 113: 'hp' };
@@ -109,8 +109,9 @@ export function widgetMayDoubleCount(side) {
     && TYPES.some(t => { const L = side.leaders[t], w = WIDGETS[L.hero]; return w && w.role === side.role && widgetPct(L.widget) > 0; });
 }
 export function widgetReportToggle(key, side) {
-  const warn = widgetMayDoubleCount(side) ? `<p class="note warnbox" role="note"><b>Unconfirmed:</b> we don't know if battle-report totals already include widget skills. ${side.widgetInReport ? "They're left out here. If reports don't include them, this side is understated." : "They're added here. If reports already include them, they're counted twice."} Try it both ways: if the winner changes, the fight is too close to call.</p>` : '';
-  return `${warn}<label class="chk small" title="Sources disagree on whether report totals include an active widget skill. Tick this if yours do, so it isn't counted twice. Has no effect in account-only mode."><input type="checkbox" data-bind="${key}.widgetInReport" data-rerender="${key}" ${side.widgetInReport ? 'checked' : ''}> My report totals already include the widget skill</label>`;
+  const warn = widgetMayDoubleCount(side) ? `<p class="note warnbox" role="note"><b>Unconfirmed:</b> report totals may already include widget skills. ${side.widgetInReport ? "They're left out here, so this side may be too weak." : "They're added here, so they may be counted twice."} Try it both ways. If the winner changes, it's too close to call.</p>` : '';
+  if (!warn && !side.widgetInReport) return ''; // it can't change anything
+  return `${warn}<label class="chk small" title="Sources disagree on whether report totals include an active widget skill. Tick this if yours do, so it isn't counted twice. Has no effect in account-only mode."><input type="checkbox" data-bind="${key}.widgetInReport" data-rerender="${key}" ${side.widgetInReport ? 'checked' : ''}> My report already includes the widget skill</label>`;
 }
 // Lethality / Health % the gear boxes fall back to (same rule as heroContribution).
 export function gearDefault(side, t, hero) {
@@ -123,16 +124,16 @@ export function gearDefault(side, t, hero) {
 export function tierTable() {
   const rows = TIER_NAMES.map(id => { const s = TROOP_TIERS[id]; return `<tr><td>${tierLabel(id)}</td>${TYPES.map(t => `<td class="num">${s[t].atk}</td><td class="num">${s[t].hp}</td>`).join('')}<td title="${esc(s.note)}">${s.conf}</td></tr>`; });
   return `<div class="tablewrap" style="max-height:420px;overflow:auto"><table class="small"><tr><th>Tier</th>${TYPES.map(t => `<th class="num t-${t}">${TYPE_NAMES[t]} Attack</th><th class="num t-${t}">${TYPE_NAMES[t]} Health</th>`).join('')}<th>Source grade</th></tr>${rows.join('')}</table></div>
-    <p class="small muted">T10 TG1-5 were called T10.1-T10.5 before. They have nothing to do with the "Lv. 10.1" average level in a battle report. <b>derived</b> = TG0 × a TG multiplier: TG1-5 are within 1 point of a second table, but the TG6-8 multiplier has one source and no stated basis. T12 isn't available (no sourced stats).</p>`;
+    <p class="small muted"><b>Derived</b> stats are estimated from TG0. <b>TG6–8 come from a single source, so they're the least certain.</b> No stats are available for T12. A report's "Lv. 10.1" is an average level, not T10 TG1.</p>`;
 }
 export function tgSkillTable() {
   const desc = e => !e ? '' : `${pct(e.p)} chance: ${e.mult >= 1 ? `+${pct(e.mult - 1)} damage dealt` : `−${pct(1 - e.mult)} damage taken`}`;
   return `<table class="small"><tr><th>Troop</th><th>Skill</th>${TG_SKILL_STEPS.map(s => `<th>TG${s}+ (${TG_SKILL_CONF[s]})</th>`).join('')}</tr>
     ${TYPES.map(t => `<tr><td class="t-${t}">${TYPE_NAMES[t]}</td><td>${tgSkillName(t)}</td>${TG_SKILL_STEPS.map(s => { const k = tgSkill(t, s); return `<td>${[desc(k.out), desc(k.in)].filter(Boolean).join('<br>')}</td>`; }).join('')}</tr>`).join('')}</table>
-    <p class="small muted">A separate multiplier outside SkillMod, on top of cavalry bypass (20%) and archer volley (10%). TG8 also adds +4% infantry Defense and +4% archer Attack, modelled as percentage points. The TG8 infantry and archer extras only count when the skill fires.</p>`;
+    <p class="small muted">TG8 also adds 4 percentage points of infantry Defense and archer Attack (an assumption). These skills come on top of cavalry bypass (20%) and archer volley (10%).</p>`;
 }
 export function widgetTable() {
   return `<table class="small"><tr><th>Hero</th><th>Widget</th><th>Expedition skill</th><th>Only</th><th>Stat (op)</th><th class="num">Lethality / Health % at Lv ${MAX_WIDGET}</th></tr>
     ${Object.entries(WIDGETS).map(([h, w]) => `<tr><td>${esc(h)}</td><td>${esc(w.gear)}</td><td>${esc(w.name)}</td><td>${roleName(w.role)}</td><td>${STAT_NAMES[WIDGET_STAT[widgetOp(w)]]} (${widgetOp(w)})</td><td class="num">${HERO_STATS[h].excl.let} / ${HERO_STATS[h].excl.hp}</td></tr>`).join('')}</table>
-    <p class="small muted">Every Expedition skill gives +${WIDGET_STEPS.join(' / ')}% at widget level 2 / 4 / 6 / 8 / 10 (odd levels upgrade the Conquest skill instead). Lethality and Health below level ${MAX_WIDGET} are <b>derived</b> (maximum × level / ${MAX_WIDGET}). Only the maximum is published.</p>`;
+    <p class="small muted">Each skill gives +${WIDGET_STEPS.join(' / ')}% at levels 2 / 4 / 6 / 8 / 10. Lethality and Health below level ${MAX_WIDGET} are estimates.</p>`;
 }

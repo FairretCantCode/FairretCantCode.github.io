@@ -13,7 +13,7 @@ export function renderNotice() {
   const { warnings, conflict, jobError, sharedError } = saveStatus;
   const box = (text, buttons = '') => `<div class="notice"><span>${text}</span>${buttons ? `<span class="row">${buttons}</span>` : ''}</div>`;
   const html = [
-    conflict ? box(`<b>Not saving: this ${JOB_NAMES[JOB]} setup was ${conflict.missing ? 'deleted from this browser\'s saved data' : 'changed in another window, or by an import'}.</b> Your changes here are only in this window. Choose which version to keep.`,
+    conflict ? box(`<b>Not saving: this ${JOB_NAMES[JOB]} setup was ${conflict.missing ? 'deleted from this browser\'s saved data' : 'changed in another window, or by an import'}.</b> Choose which version to keep.`,
       `<button class="ghost small" data-act="loadnewer">${conflict.missing ? 'Start again without this window\'s version' : 'Load the newer version'}</button><button class="ghost small danger" data-act="keepmine">Keep this window's version</button>`) : '',
     jobError ? box(`<b>This ${JOB_NAMES[JOB]} setup isn't being saved:</b> ${esc(jobError)} Use Export to keep a copy.`, '<button class="ghost small" data-act="retrysave">Try again</button>') : '',
     sharedError ? box(`<b>Custom hero changes aren't being saved:</b> ${esc(sharedError)} Use Export to keep a copy.`, '<button class="ghost small" data-act="retrysave">Try again</button>') : '',
@@ -52,15 +52,15 @@ export async function openImport(file) {
     const part = parsed.parts[name];
     if (!part) return '';
     const label = name === 'shared' ? 'Custom heroes (shared by both pages)' : `${JOB_NAMES[name]} setup${name === JOB ? ' (this page)' : ''}`;
-    const effect = name === 'shared' ? '' : `Replaces everything saved for ${JOB_NAMES[name]}${name === JOB ? ', including this window\'s unsaved changes' : '. If its window is open, it will ask which version to keep'}.`;
-    return `<label class="chk block"><input type="checkbox" data-part="${name}" ${name === OTHER_JOB ? '' : 'checked'}> <span><b>${label}</b><br><span class="small muted">${esc(describe(name, part))} ${effect}</span></span></label>`;
+    const effect = name === 'shared' ? '' : name === JOB ? '. This also replaces unsaved changes in this window.' : `. If ${JOB_NAMES[name]} is open, its window will ask which version to keep.`;
+    return `<label class="chk block"><input type="checkbox" data-part="${name}" ${name === OTHER_JOB ? '' : 'checked'}> <span><b>${label}</b><br><span class="small muted">${esc(describe(name, part))}${effect}</span></span></label>`;
   };
   const el = $('#import-panel');
   el.innerHTML = `<div class="card highlight" role="region" aria-label="Import">
       <h2>Import ${esc(file.name || 'file')}</h2>
-      <p class="small muted">${parsed.kind === 'old' ? 'This file is from the earlier version of the app, which only had the Rally setup. ' : ''}The whole file has been checked. Choose what to import. Nothing changes until you confirm. Export first if you might want the current data back.</p>
+      <p class="small muted">${parsed.kind === 'old' ? 'This file is from the earlier version of the app, which only had the Rally setup. ' : ''}Choose what to replace. To keep a copy of your current data, export it first.</p>
       ${[...JOBS, 'shared'].map(row).join('')}
-      <div class="row" style="margin-top:8px"><button class="primary" data-act="doimport">Import the ticked parts</button><button class="ghost" data-act="cancelimport">Cancel</button></div>
+      <div class="row" style="margin-top:8px"><button class="primary" data-act="doimport">Import</button><button class="ghost" data-act="cancelimport">Cancel</button></div>
     </div>`;
   el.querySelector('input')?.focus?.();
 }
