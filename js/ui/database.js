@@ -39,7 +39,7 @@ mixed tiers   = header setting (not published by Kingshot — compare with your 
     </div>
     <div class="card">
       <h2>TrueGold troop skills</h2>
-      ${tgSkillTable()}
+      <div class="tablewrap">${tgSkillTable()}</div>
     </div>
     <div class="card wide">
       <h2>Widgets (exclusive gear)</h2>
@@ -47,8 +47,8 @@ mixed tiers   = header setting (not published by Kingshot — compare with your 
     </div>
     <div class="card">
       <h2>SkillMod op codes</h2>
-      <table class="small"><tr><th>Op</th><th>Family</th><th>Effect</th></tr>
-        ${OP_CODES.map(op => `<tr><td class="mono">${op}</td><td>${OPS[op].family}</td><td>${OPS[op].label}</td></tr>`).join('')}</table>
+      <div class="tablewrap"><table class="small"><tr><th>Op</th><th>Family</th><th>Effect</th></tr>
+        ${OP_CODES.map(op => `<tr><td class="mono">${op}</td><td>${OPS[op].family}</td><td>${OPS[op].label}</td></tr>`).join('')}</table></div>
       <p class="small muted">Same op stacks additively, different ops multiply.</p>
     </div>
     <div class="card wide">
@@ -95,8 +95,8 @@ mixed tiers   = header setting (not published by Kingshot — compare with your 
     </div>
     <div class="card wide">
       <h2>Leader trio presets (kingshotsim)</h2>
-      <table class="small"><tr><th>Preset</th><th>Op sums (full kit incl. widgets, expected)</th></tr>
-        ${Object.values(LEADER_PRESETS).map(p => `<tr><td>${esc(p.label)}</td><td class="mono">${Object.entries(p.ops).map(([o, v]) => `${o}:${v}`).join(' · ') || '—'}</td></tr>`).join('')}</table>
+      <div class="tablewrap"><table class="small"><tr><th>Preset</th><th>Op sums (full kit incl. widgets, expected)</th></tr>
+        ${Object.values(LEADER_PRESETS).map(p => `<tr><td>${esc(p.label)}</td><td class="mono">${Object.entries(p.ops).map(([o, v]) => `${o}:${v}`).join(' · ') || '—'}</td></tr>`).join('')}</table></div>
     </div>
   </div>`;
 }

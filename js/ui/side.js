@@ -60,7 +60,7 @@ export function renderSide(key) {
     <div class="card">
       <h2>Leader heroes</h2>
       <p class="muted small">One hero per troop type. Here they add their <b>Expedition skills</b> to SkillMod. Their stats and gear are either already in your report totals or added under \"Leader hero stats &amp; gear\" (see Troop stats). Legendary leaders use all 3 skills, epic leaders only the first.</p>
-      <table class="small">
+      <div class="tablewrap"><table class="small">
         <tr><th>Slot</th><th>Hero</th><th class="num">Skill levels 1 · 2 · 3</th><th class="num">Widget level</th></tr>
         ${TYPES.map(t => { const L = s.leaders[t]; const h = H[L.hero]; const n = h ? (h.rarity === 'epic' ? 1 : h.skills.length) : 0; return `<tr>
           <td>${tname(t)}</td>
@@ -68,14 +68,14 @@ export function renderSide(key) {
           <td class="num">${[0, 1, 2].map(k => k < n ? `<select data-bind="${key}.leaders.${t}.lv.${k}" data-num title="${esc(describeSkill(h.skills[k], L.lv[k] || 5, OPS))}" ${s.leaderPreset !== 'none' ? 'disabled' : ''}>${opts([0, 1, 2, 3, 4, 5].map(l => [l, l]), L.lv[k])}</select>` : '').join(' ')}</td>
           <td class="num">${widgetSelect(key, t, s, h)}</td></tr>
           ${h ? `<tr><td></td><td colspan="3" class="muted">${h.skills.slice(0, n).map((sk, k) => `${esc(sk.name)}: ${esc(describeSkill(sk, L.lv[k], OPS))}${sk.q === 'approx' ? ' <span class="badge warn" title="' + esc(sk.note) + '">approx</span>' : ''}`).concat(s.leaderPreset === 'none' ? widgetLine(t, s, h) : '').filter(Boolean).join('<br>')}</td></tr>` : ''}`; }).join('')}
-      </table>
+      </table></div>
       ${widgetReportToggle(key, s)}
       <label class="small" style="display:block;margin-top:8px">Or use a kingshotsim full-kit preset (includes widgets, replaces the heroes above)
         <select data-bind="${key}.leaderPreset" data-rerender="${key}">${opts(presetOptions(roleOfKey(key), s.leaderPreset, { maxGen: job().maxGen, heroes: H }), s.leaderPreset)}</select></label>
       ${warnBox(presetWarning(s, roleOfKey(key)))}
       <details ${Object.values(s.leaderOps || {}).some(v => +v) ? 'open' : ''}>
         <summary>Advanced: extra / custom skill ops (added on top of the trio and widgets)</summary>
-        <table class="small">${OP_CODES.map(op => `<tr><td>${opName(op)}<span class="muted"> · ${OPS[op].family}</span></td><td>${numIn(`${key}.leaderOps.${op}`, 'placeholder="0"')}%</td></tr>`).join('')}</table>
+        <div class="tablewrap"><table class="small">${OP_CODES.map(op => `<tr><td>${opName(op)}<span class="muted"> · ${OPS[op].family}</span></td><td>${numIn(`${key}.leaderOps.${op}`, 'placeholder="0"')}%</td></tr>`).join('')}</table></div>
       </details>
       ${isTarget ? `<label class="chk" style="margin-top:8px"><input type="checkbox" data-bind="${key}.territory" ${s.territory ? 'checked' : ''}> Garrisoned in allied territory (+10% Atk/Def, B = A×1.1 + 10)</label>
       <p class="note">Enter the <b>active</b> garrison leader. If a higher-power player joins the garrison, they replace the leader, and their stats and heroes count instead. The app doesn't check for this.</p>` : ''}
