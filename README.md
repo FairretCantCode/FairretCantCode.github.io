@@ -480,12 +480,15 @@ first time, to download Tesseract.js and its English data.
   where each side goes, since the game's left side isn't always the attacker. Stats, counts,
   levels and heroes can be applied separately.
 
-**Other languages (reading by order):** the app shows one row's values and asks which stat it is.
-**No stats are used until the user answers**, and their answer covers both sides.
-- Only stats that fit the number of rows are offered: one for a full table, or more if some rows
-  are cut off. A wrong answer puts every value in the wrong place, so nothing is chosen for them.
+**Other languages (reading by order):** this works for both sides at once.
+- **Full table:** it can only fit one way, so all 12 stats are filled in without asking. This needs
+  exactly 12 rows, at least one readable value in each, and no label that disagrees (`autoTop`). A
+  note that's always visible asks the user to check one row, and they can turn the stats off.
+- **Anything else**, such as some rows cut off: the app shows one row's values and asks which stat
+  it is. **No stats are used until the user answers**, because a wrong answer puts every value in
+  the wrong place. Only stats that fit the number of rows are offered.
 - If a label that was read doesn't fit the answer, every value is flagged.
-- Only then can numbers also look like `313,6%`, `397.569`, `397 569` or `397'569`, and a comma
+- Only when reading by order can numbers also look like `313,6%`, `397.569`, `397 569` or `397'569`, and a comma
   can be the decimal point. They still have to pass the same checks. English reports still only
   use the English format.
 - **Traditional Chinese is confirmed for the stats page, from one real screenshot.** Its order,

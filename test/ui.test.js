@@ -339,7 +339,48 @@ await wait(20);
   assert.strictEqual(JSON.stringify(side()), applied);
   clean(G, 'removing screenshots');
 
-  // The stat names couldn't be read: no stats are used until the user says which stat a row is.
+  // The stat names couldn't be read, but all 12 rows are there: they're filled in and applied, with
+  // a visible note, and the user can still turn them off.
+  {
+    fire(G.document.body, 'paste', { clipboardData: { files: [image] } });
+    await until(() => ocr.length === 1, 'a full table');
+    const rows = Array.from({ length: 12 }, (_, i) => ({ left: ok(100 + i), right: ok(900 + i), label: null }));
+    ocr.shift()({ ...report({ troops: { inf: ok(555) } }), order: { rows } });
+    await until(() => G.$('.ocr-order'), 'the note');
+    const note = G.$('.ocr-order');
+    assert.match(note.textContent, /filled in by row order\. Check that the row with \+100\.0% and \+900\.0% is Infantry Attack/);
+    assert.ok(note.classList.contains('warnbox') && !note.closest('details'), 'the note is always visible');
+    assert.deepStrictEqual(G.$('[data-ocr-top="0"]').querySelectorAll('option').map(o => [o.textContent, o.hasAttribute('selected')]), [["don't use these stats", false], ['Infantry Attack', true]]);
+    const boxes = () => G.$$('[data-ocr-field]').map(x => x.dataset.ocrField).filter(f => f.startsWith('0.right.stats.')).length;
+    assert.strictEqual(boxes(), 12, 'the right side is filled in too');
+    G.set('[data-ocr-top="0"]', '');
+    await wait(5);
+    G.set('[data-ocr-dest="0.left"]', 'garrison:t2');
+    await wait(5);
+    const kept = JSON.stringify(side().stats);
+    G.click(APPLY);
+    assert.strictEqual(JSON.stringify(side().stats), kept);
+    assert.match(G.$('.ocr-side [role="status"]').textContent, /Stats weren't applied, because you chose not to use them/);
+    G.set('[data-ocr-top="0"]', '0');
+    await wait(5);
+    G.click(APPLY);
+    assert.deepStrictEqual(['inf', 'cav', 'arc'].flatMap(t => ['atk', 'def', 'let', 'hp'].map(k => side().stats[t][k])), rows.map((_, i) => 100 + i));
+    G.click('[data-ocr-remove="0"]');
+
+    // The same, without touching the choice at all.
+    fire(G.document.body, 'paste', { clipboardData: { files: [image] } });
+    await until(() => ocr.length === 1, 'a full table again');
+    ocr.shift()({ ...report({}), order: { rows: rows.map((r, i) => ({ ...r, left: ok(200 + i) })) } });
+    await until(() => G.$('[data-ocr-dest="0.left"]'), 'its review');
+    G.set('[data-ocr-dest="0.left"]', 'garrison:t2');
+    await wait(5);
+    G.click(APPLY);
+    assert.deepStrictEqual([side().stats.inf.atk, side().stats.cav.atk, side().stats.arc.hp], [200, 204, 211]);
+    G.click('[data-ocr-remove="0"]');
+    clean(G, 'a full table read by order');
+  }
+
+  // Some rows are cut off: no stats are used until the user says which stat a row is.
   fire(G.document.body, 'paste', { clipboardData: { files: [image] } });
   await until(() => ocr.length === 1, 'reading by order');
   const orderRows = Array.from({ length: 11 }, (_, i) => ({ left: ok(300 + i), right: ok(500 + i), label: null }));

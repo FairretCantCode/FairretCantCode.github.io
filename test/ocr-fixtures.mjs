@@ -11,7 +11,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { TYPES } from '../js/db.js';
 import { HERO_DB } from '../js/heroes-data.js';
-import { orderQuestion, STAT_KEYS, statsByOrder } from '../js/ocr-order.js';
+import { autoTop, orderQuestion, STAT_KEYS, statsByOrder } from '../js/ocr-order.js';
 import { findStatGrid, statCells } from '../js/ocr-layout.js';
 import { readReport, SIDES } from '../js/ocr-report.js';
 import { TESSERACT_VERSION, makeOcr } from '../js/ocr.js';
@@ -50,11 +50,14 @@ function tally(score, group, cell, expected, where) {
 }
 // Used when truth.json doesn't name the hero. Identified from public art (see the README).
 const HERO_IDS = { inf: 'Helga', arc: 'Saul', cav: 'Jabel' };
-// Answers the app's question as a user would: the choice whose stat has the values it shows. One
+// What the app does: if it would fill the stats in without asking, that choice is used here too,
+// right or wrong, so a mistake counts. Otherwise this answers the question as a user would: the choice whose stat has the values it shows. One
 // side isn't enough, because it can have the same value for two stats (such as Attack and Defense).
-// -> the choice, or null unless exactly one fits.
+// -> { top, auto }, or null unless exactly one choice fits.
 const statOf = (truth, side, t, k) => (Array.isArray(truth[side].stats?.[t]) ? truth[side].stats[t][STAT_KEYS.indexOf(k)] : truth[side].stats?.[t]?.[k]);
 function answerOrder(r, truth) {
+  const auto = autoTop(r.order, TYPES);
+  if (auto !== '') return { top: auto, auto: true };
   const { row, choices } = orderQuestion(r.order, TYPES), shown = r.order.rows[row];
   const fit = choices.filter(c => SIDES.every(s => shown[s].value == null || shown[s].value === statOf(truth, s, c.type, c.stat)));
   return fit.length === 1 ? fit[0] : null;
@@ -206,6 +209,7 @@ if (flags.has('--synthetic')) {
 }
 
 // ---------------- stats read by order, without readable names ----------------
+let filled = 0; // how many tables were filled in without asking
 function scoreOrder(score, r, truth, from, where) {
   const before = SIDES.flatMap(s => TYPES.flatMap(t => Object.keys(r.sides[s].stats[t])));
   if (before.length) { score.stats.n++; score.stats.WRONG++; score.stats.notes.push(`WRONG stats: ${where}: ${before.length} stats were used before the question`); }
@@ -214,6 +218,7 @@ function scoreOrder(score, r, truth, from, where) {
   if (!r.order) { for (const s of SIDES) for (const a of all.slice(from)) tally(score, 'stats', null, expected(s, a), `${where} ${s} ${a.t} ${a.k} (no question)`); return; }
   const right = answerOrder(r, truth);
   score.question.n++;
+  if (right?.auto) filled++;
   if (right && right.top >= from) score.question.ok++;
   else { score.question.blank++; score.question.notes.push(`blank question: ${where}: ${r.order.rows.length} rows, no single choice fits`); }
   for (const s of SIDES) {
@@ -275,6 +280,7 @@ if (flags.has('--order')) {
   }
 }
 
+if (flags.has('--order')) console.log(`\nTables filled in without asking: ${filled}`);
 await worker.terminate();
 console.log(`\nWrong-but-accepted values in every run combined: ${totalWrong}`);
 if (totalWrong) failed = true;

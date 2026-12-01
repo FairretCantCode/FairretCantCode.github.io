@@ -269,8 +269,8 @@ export function dropFalseTroops(found, sides, warnings) {
 
 // ocr(bytes, {psm, chars}) -> {text, confidence}
 // -> { found: {stats, troops, heroes}, sides: {left, right}, warnings: [], order }
-// order = null, or { rows } when the stat names couldn't be read. Those stats aren't in `sides`
-// until the user says which stat a row is (see ocr-order.js).
+// order = null, or { rows } when the stat names couldn't be read. Those stats aren't in `sides`:
+// the review fills them in, or asks first if rows are cut off (see ocr-order.js).
 export async function readReport(img, ocr, { heroes = {}, onProgress } = {}) {
   const sides = { left: emptySide(), right: emptySide() }, warnings = [];
   let n = 0;

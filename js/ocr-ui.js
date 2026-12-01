@@ -20,7 +20,7 @@
 // Every screenshot keeps its own results: values are never merged across files. Nothing is
 // applied until a destination is picked.
 import { TYPES, TYPE_NAMES } from './db.js';
-import { heroesInDisplayOrder, orderQuestion, STAT_KEYS, STAT_NAMES, statsByOrder } from './ocr-order.js';
+import { autoTop, heroesInDisplayOrder, orderQuestion, STAT_KEYS, STAT_NAMES, statsByOrder } from './ocr-order.js';
 import { availableParts, buildPatch, heroSkills, issues, makeDraft, PARTS, setDraftStats, usable } from './ocr-patch.js';
 import { readFile, withWorker } from './ocr.js';
 import { parseNum } from './numfmt.js';
@@ -84,15 +84,16 @@ export function createOcrUI({ esc, help = () => '', getHeroes, getDestinations, 
       ${Object.entries(it.sides).map(([name, s]) => sideView(s, `${i}.${name}`, SIDE_NAMES[name])).join('')}</div>`;
   }
 
-  // The stat names couldn't be read, so ask which stat one row is. It shows that row's values, so
-  // the user can find it. No stats are used before they answer.
+  // The stat names couldn't be read. A full table is already filled in by order, so ask the user to
+  // check one row. If rows are cut off, ask which stat a row is, and use no stats before they answer.
+  // Either way, it shows that row's values so they can find it.
   function orderView(it, i) {
     const { row, choices } = orderQuestion(it.order, TYPES);
     const values = ['left', 'right'].map(s => it.order.rows[row][s]).filter(c => c?.value != null).map(c => `${c.value >= 0 ? '+' : ''}${c.value.toFixed(1)}%`);
     return `<div class="note warnbox ocr-order">
-      <div>The stat names couldn't be read. Find the row with <b>${esc(values.join(' and '))}</b> in your screenshot. ${help('reading stats by order', 'This can happen in other languages. The app assumes the game still lists the stats in the same order as in English: Attack, Defense, Lethality and Health for Infantry, then Cavalry, then Archer. Once one row is known, so are the rest.\n\nA wrong choice puts every stat in the wrong place, so check the row first. If the right stat isn\'t listed, leave this blank and type the stats into your setup yourself.')}</div>
-      <label>Which stat is it? <select data-ocr-top="${i}">${options([['', 'choose…'], ...choices.map(c => [c.top, `${TYPE_NAMES[c.type]} ${STAT_NAMES[c.stat]}`])], it.top)}</select></label>
-      ${it.top === '' ? '' : '<div>Matched by row order. Compare a few stats with your screenshot before you apply them.</div>'}</div>`;
+      <div>${it.auto && it.top !== '' ? `The stat names couldn't be read, so all 12 stats were filled in by row order. Check that the row with <b>${esc(values.join(' and '))}</b> is <b>${esc(`${TYPE_NAMES[choices[0].type]} ${STAT_NAMES[choices[0].stat]}`)}</b>.` : `The stat names couldn't be read. Find the row with <b>${esc(values.join(' and '))}</b> in your screenshot.`} ${help('reading stats by order', 'This can happen in other languages. The app assumes the game still lists the stats in the same order as in English: Attack, Defense, Lethality and Health for Infantry, then Cavalry, then Archer. If all 12 rows are visible, they\'re filled in for you. If some are cut off, choose the stat for one row, and the app fills in the rest.\n\nIf the order is different or the choice is wrong, stats go in the wrong place, so compare them with your screenshot. If the right stat isn\'t listed, choose the first option and type the stats into your setup yourself.')}</div>
+      <label>Which stat is it? <select data-ocr-top="${i}">${options([['', it.auto ? 'don\'t use these stats' : 'choose…'], ...choices.map(c => [c.top, `${TYPE_NAMES[c.type]} ${STAT_NAMES[c.stat]}`])], it.top)}</select></label>
+      ${it.top === '' ? '' : `<div>${it.auto ? '' : 'Matched by row order. '}Compare a few stats with your screenshot before you apply them.</div>`}</div>`;
   }
 
   const mark = (f) => (usable(f) ? 'ok' : f.value == null ? 'missing' : 'review');
@@ -174,6 +175,12 @@ export function createOcrUI({ esc, help = () => '', getHeroes, getDestinations, 
     f.value = v; f.confirmed = v != null; hit.s.result = '';
     return true;
   }
+  function fillByOrder(it) {
+    for (const [name, s] of Object.entries(it.sides)) {
+      setDraftStats(s.draft, it.top === '' ? null : statsByOrder(it.order, name, it.top, TYPES));
+      s.result = ''; s.applied = false;
+    }
+  }
   function onChange(key, e) {
     const el = e.target, d = el.dataset;
     if (d.ocrField) {
@@ -185,10 +192,7 @@ export function createOcrUI({ esc, help = () => '', getHeroes, getDestinations, 
       const it = jobs[key]?.items[+d.ocrTop];
       if (it?.order) {
         it.top = el.value === '' ? '' : +el.value;
-        for (const [name, s] of Object.entries(it.sides)) {
-          setDraftStats(s.draft, it.top === '' ? null : statsByOrder(it.order, name, it.top, TYPES));
-          s.result = ''; s.applied = false;
-        }
+        fillByOrder(it);
         redraw(key);
       }
     }
@@ -221,13 +225,13 @@ export function createOcrUI({ esc, help = () => '', getHeroes, getDestinations, 
     if (!resolveLevel) parts.level = false;
     const patch = buildPatch(s.draft, parts, getHeroes());
     const item = jobs[key].items[+b.dataset.ocrApply.split('.')[0]], noStats = item.order && item.top === '' && parts.stats;
-    if (!Object.keys(patch).length) { s.result = noStats ? 'Nothing to apply yet. Choose which stat the row is first.' : 'Nothing to apply. Tick at least one part, and fill in or confirm its values.'; draw(key); return; }
+    if (!Object.keys(patch).length) { s.result = noStats && !item.auto ? 'Nothing to apply yet. Choose which stat the row is first.' : 'Nothing to apply. Tick at least one part, and fill in or confirm its values.'; draw(key); return; }
     const { applied, skipped } = onApply(dest.id, patch) || { applied: [], skipped: [] };
     const to = dest.label;
     s.applied = applied.length > 0;
     // Otherwise the old tiers stay, and nothing says why.
     const noLevels = resolveLevel && !parts.level && availableParts(s.draft).level;
-    s.result = [applied.length ? `Applied to ${to}: ${applied.join(', ')}.` : `Nothing was changed in ${to}.`, skipped.length ? `Not applied or needs checking: ${skipped.join('; ')}.` : '', noStats ? 'Stats weren\'t applied, because you haven\'t chosen which stat the row is.' : '', noLevels ? 'Troop tiers weren\'t changed, because Average levels isn\'t ticked.' : ''].filter(Boolean).join(' ');
+    s.result = [applied.length ? `Applied to ${to}: ${applied.join(', ')}.` : `Nothing was changed in ${to}.`, skipped.length ? `Not applied or needs checking: ${skipped.join('; ')}.` : '', noStats ? (item.auto ? 'Stats weren\'t applied, because you chose not to use them.' : 'Stats weren\'t applied, because you haven\'t chosen which stat the row is.') : '', noLevels ? 'Troop tiers weren\'t changed, because Average levels isn\'t ticked.' : ''].filter(Boolean).join(' ');
     draw(key);
   }
 
@@ -286,9 +290,10 @@ export function createOcrUI({ esc, help = () => '', getHeroes, getDestinations, 
             });
             live();
             Object.assign(job.items[i], {
-              found: r.found, warnings: r.warnings, order: r.order || null, top: '',
+              found: r.found, warnings: r.warnings, order: r.order || null, top: r.order ? autoTop(r.order, TYPES) : '',
               sides: Object.fromEntries(Object.entries(r.sides).map(([name, s]) => [name, { draft: makeDraft(s), dest: '', result: '', parts: { stats: true, troops: true, level: true, heroes: true } }])),
             });
+            if (job.items[i].order) { job.items[i].auto = job.items[i].top !== ''; fillByOrder(job.items[i]); }
           } catch (e) {
             if (e instanceof Stale) throw e;
             job.items[i].error = `Couldn't read this screenshot: ${e?.message || e}`;

@@ -5,7 +5,7 @@ import { TYPES } from '../js/db.js';
 import { HERO_DB } from '../js/heroes-data.js';
 import { HERO_REFS } from '../js/hero-refs.js';
 import { BADGE_REFS } from '../js/badge-refs.js';
-import { heroesInDisplayOrder, orderQuestion, STAT_KEYS, STAT_NAMES, statRowOrder, statsByOrder } from '../js/ocr-order.js';
+import { autoTop, heroesInDisplayOrder, orderQuestion, STAT_KEYS, STAT_NAMES, statRowOrder, statsByOrder } from '../js/ocr-order.js';
 import { brightInk, components, crop, inkMap, resize, toPGM } from '../js/ocr-image.js';
 import { cellShape, combineReads, crossCheckDigits, parseCell, readCell, shapeAgrees, textLine, worldNumbers } from '../js/ocr-cells.js';
 import { countStars, findGear, findStatGrid, findTroopStrips, GEAR_SLOTS } from '../js/ocr-layout.js';
@@ -232,6 +232,17 @@ await test('reading by order: a full table has one choice, and a cut-off one has
   // A side that was left out stays empty.
   const one = rows(12); one.rows.forEach(x => { x.right = null; });
   assert.deepEqual(statsByOrder(one, 'right', 0, TYPES), { inf: {}, cav: {}, arc: {} });
+});
+await test('reading by order: only a full, readable table with no conflicting names is filled in without asking', () => {
+  const rows = (n, change = () => {}) => { const o = { rows: Array.from({ length: n }, (_, i) => ({ left: ok(i), right: ok(i), label: null })) }; change(o.rows); return autoTop(o, TYPES); };
+  assert.equal(rows(12), 0);
+  for (const n of [4, 10, 11, 13]) assert.equal(rows(n), '', `${n} rows`);
+  // One value in each row is enough (the other may be blank, or that side may be left out).
+  assert.equal(rows(12, r => { r[0].left = missing(); r[5].right = null; }), 0);
+  assert.equal(rows(12, r => { r.forEach(x => { x.right = null; }); }), 0);
+  assert.equal(rows(12, r => { r[11].left = missing(); r[11].right = missing(); }), '', 'a row with no values might not be a stat');
+  assert.equal(rows(12, r => { r[4].label = L('cav', 'atk'); }), 0);
+  assert.equal(rows(12, r => { r[4].label = L('inf', 'hp'); }), '', 'a name that was read disagrees');
 });
 await test('reading by order: a name that was read and does not fit flags every value', () => {
   const order = { rows: Array.from({ length: 10 }, (_, i) => ({ left: i ? ok(i) : missing(), right: ok(i), label: i === 3 ? L('cav', 'atk') : null })) };
