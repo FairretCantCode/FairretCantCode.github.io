@@ -2,7 +2,7 @@
 // Rally job: "Rally chain", double and successive rallies, with their optimizer.
 // Garrison job: "Hold successive rallies". Waves are copies of incoming rallies, so changing a
 // rally on that tab doesn't change a wave until it's updated.
-import { TYPES } from '../db.js';
+import { TYPES, TYPE_NAMES } from '../db.js';
 import { JOB } from '../job.js';
 import { marchTroops, sideTroops, tierMix } from '../engine.js';
 import { allocate, mixFromAlloc } from '../army.js';
@@ -12,9 +12,10 @@ import { optimizeChain } from '../chainopt.js';
 import { chainHold } from '../objectives.js';
 import { DEFAULT_SEED, prepareEntry } from '../solver.js';
 import { fightSide, clone } from '../roles.js';
+import { oddsBar } from './simulate.js';
 import { presetWarning } from '../presets.js';
 import { state, save, job, session, heroes, simOpts, setSide, syncRatio, activeThreat, addThreat, startJob, endJob, cancelJob } from '../state.js';
-import { $, fmt, pct, esc, sum, numIn, opts, splitBar, bars, typeTroops, heroTags, trioNames, joinerNames, help, panel, keepOpen, keepFocus, registerActions, toast } from './dom.js';
+import { $, fmt, pct, esc, sum, numIn, opts, splitBar, bars, typeTroops, heroTags, trioNames, joinerNames, help, section, panel, keepOpen, keepFocus, registerActions, toast } from './dom.js';
 import { actualArmy, genPool, paintProgress, searchResult, startSearch } from './search.js';
 import { warnBox } from './side.js';
 import { view, nav } from './view.js';
@@ -63,41 +64,37 @@ export function renderChain() {
   };
   keepFocus(() => {
     $('#tab-chain').innerHTML = `
-  <div class="grid">
-    <div class="card wide">
-      <div class="actionbar" style="margin-bottom:10px"><h2>${text.title}</h2>${help('rallies in order', text.intro)}
-        <span class="spacer"></span><span class="small"><span class="muted">${text.start}</span> <span class="mono">${fmt(sum(startD))}</span></span></div>
-      ${candidate ? `<div class="row note" style="margin-bottom:10px"><span>Checking <b>${esc(candidate.label)}</b>, not My garrison. To keep it, press Use on that result.</span><span class="spacer"></span><button class="ghost" data-act="clearcandidate">Check My garrison</button></div>` : ''}
+  <div>${section(text.title, `
+      ${candidate ? `<div class="note warnline"><span>Checking <b>${esc(candidate.label)}</b>, not My garrison. To keep it, press Use on that result.</span><span class="spacer"></span><button data-act="clearcandidate">Check My garrison</button></div>` : ''}
       ${garrison ? '' : warnBox(presetWarning(defender, 'garrison'))}
       ${garrison && W.length > 1 ? '<p class="small muted">Only add reinforcements you know can arrive in time.</p>' : ''}
-      ${W.length ? `<div class="tablewrap"><table class="small">
-        <tr><th>#</th><th>Name</th><th>Leaders and joiners</th><th class="num t-inf">Infantry</th><th class="num t-cav">Cavalry</th><th class="num t-arc">Archer</th><th class="num">Garrison reinforcements first<br><span class="t-inf">Inf</span> / <span class="t-cav">Cav</span> / <span class="t-arc">Arc</span></th><th></th></tr>
+      ${W.length ? `<div class="tablewrap"><table>
+        <tr><th>#</th><th>Name</th><th>Leaders and joiners</th><th class="num t-inf">Infantry</th><th class="num t-cav">Cavalry</th><th class="num t-arc">Archer</th><th class="num">Garrison reinforcements first</th><th></th></tr>
         ${W.map((w, i) => `<tr>
           <td><b>${i + 1}</b></td>
           <td><input type="text" data-bind="${mode}.chain.waves.${i}.name" value="${esc(w.name)}" style="width:110px" aria-label="Wave ${i + 1} name"></td>
-          <td>${esc(trioNames(w.side))}${presetBadge(w.side)}<div class="muted">${esc(joinerNames(w.side))}</div></td>
+          <td class="nowrap">${esc(trioNames(w.side))}${presetBadge(w.side)}<div class="small muted">${esc(joinerNames(w.side))}</div></td>
           ${TYPES.map(t => `<td class="num">${numIn(`${mode}.chain.waves.${i}.troops.${t}`)}</td>`).join('')}
-          <td class="num nowrap">${i === 0 ? '<span class="muted">n/a</span>' : TYPES.map(t => numIn(`${mode}.chain.waves.${i}.reinforceTroops.${t}`, 'placeholder="0" style="width:64px"')).join(' ')}</td>
+          <td class="num nowrap">${i === 0 ? '<span class="muted">n/a</span>' : TYPES.map(t => numIn(`${mode}.chain.waves.${i}.reinforceTroops.${t}`, 'placeholder="0" style="width:64px" aria-label="Reinforcing ' + TYPE_NAMES[t] + '"')).join(' ')}</td>
           <td class="nowrap">
             <button class="icon" data-act="upwave" data-i="${i}" title="Move up" aria-label="Move wave ${i + 1} up" ${i ? '' : 'disabled'}>↑</button>
             ${garrison
-    ? `<button class="ghost small" data-act="wavetothreat" data-i="${i}" title="Copy this wave into a new incoming rally">Edit a copy</button>
-            <button class="ghost small" data-act="updwave" data-i="${i}" title="Replace this wave with ${esc(threat.name)}">Update</button>`
-    : `<button class="ghost small" data-act="loadwave" data-i="${i}" title="Open this wave's setup in My rally to edit it">Edit</button>
-            <button class="ghost small" data-act="updwave" data-i="${i}" title="Replace this wave with My rally as it is now">Update</button>`}
+    ? `<button data-act="wavetothreat" data-i="${i}" title="Copy this wave into a new incoming rally">Edit a copy</button>
+            <button data-act="updwave" data-i="${i}" title="Replace this wave with ${esc(threat.name)}">Update</button>`
+    : `<button data-act="loadwave" data-i="${i}" title="Open this wave's setup in My rally to edit it">Edit</button>
+            <button data-act="updwave" data-i="${i}" title="Replace this wave with My rally as it is now">Update</button>`}
             <button class="icon" data-act="dupwave" data-i="${i}" title="Duplicate" aria-label="Duplicate wave ${i + 1}">⧉</button>
             <button class="icon danger" data-act="rmwave" data-i="${i}" title="Remove" aria-label="Remove wave ${i + 1}">✕</button></td>
         </tr>`).join('')}
       </table></div>` : `<p class="empty">${text.empty}</p>`}
-      <div class="row" style="margin-top:8px">
+      <div class="row">
         ${garrison
-    ? `<label class="small">Rally <select data-bind="garrison.active" data-rerender-chain>${opts(state.garrison.threats.map(t => [t.id, t.name || 'Unnamed rally']), threat.id)}</select></label>
+    ? `<label>Rally <select data-bind="garrison.active" data-rerender-chain>${opts(state.garrison.threats.map(t => [t.id, t.name || 'Unnamed rally']), threat.id)}</select></label>
         <button class="primary" data-act="addwave">+ Wave</button>`
     : '<button class="primary" data-act="addwave">+ Add My rally</button>'}
-        ${W.length ? `<button class="ghost danger" data-act="clearchain">Clear all</button>` : ''}
-      </div>
-    </div>
-    <div class="wide" id="chain-out"></div>
+        ${W.length ? `<button class="danger" data-act="clearchain">Clear all</button>` : ''}
+      </div>`, { full: W.length > 0, info: help('rallies in order', text.intro), tools: `<span>${text.start}: <span class="mono">${fmt(sum(startD))} troops</span></span>` })}
+    <div id="chain-out"></div>
     ${garrison ? holdSearchCard() : chainOptCard()}
   </div>`;
   });
@@ -118,17 +115,25 @@ export function renderChainResults() {
   if (!W.length) { out.innerHTML = ''; return; }
   const prep = prepareChain({ defender, waves: W, heroes: heroes() });
   if (candidate) prep.D0 = prepareEntry(candidate.side, 'garrison', heroes(), candidate.entry);
-  if (!sum(prep.D0.troops)) { out.innerHTML = `<div class="card empty">Give ${garrison ? 'your garrison' : 'the target garrison'} some troops first.</div>`; return; }
+  if (!sum(prep.D0.troops)) { out.innerHTML = section('Result', `<p class="empty">Give ${garrison ? 'your garrison' : 'the target garrison'} some troops first.</p>`); return; }
   const c = runChain(prep, simOpts());
   const mc = chainMonteCarlo(prep, 300, { ...simOpts(), seed: DEFAULT_SEED });
-  keepFocus(() => { out.innerHTML = `<div class="card">${garrison ? holdResults(c, mc) : breakResults(c, mc)}</div>`; });
+  const info = garrison
+    ? help('reading the result', `The chances come from ${mc.runs} random sequences. A wave only counts as held if your garrison survives and the whole rally is wiped out. Draws don't count.\n\nCounting stops at the first wave that isn't held. Later waves are still shown, because reinforcements may keep fighting. The app doesn't guess who keeps the building after a draw.`)
+    : help('reading the result', `The chances come from ${mc.runs} random chains. The garrison only counts as broken if your rally still has troops left. Draws are shown separately, and the app doesn't guess who keeps the building.\n\nFind next rally searches for a rally to beat what's left after that wave.`);
+  const [summary, table] = garrison ? holdResults(c, mc) : breakResults(c, mc);
+  keepFocus(() => { out.innerHTML = section('Result', summary, { info }) + section('Wave by wave', table, { full: true }); });
 }
+
+// What's left of 100%, for oddsBar(). Tiny differences are rounding.
+const rest = (used, label, cls = 'c-none', always = false) => [label, used > 0.9999 ? 0 : 1 - used, cls, always];
+const draws = v => (v >= 0.005 ? `<div class="small muted">draw ${pct(v)}</div>` : '');
 
 const waveRow = (w, k, { result, mine, foe, chances, extra, after }) => `<tr class="${after ? 'after-fall' : ''}">
         <td><b>${k + 1}</b> ${esc(w.name)}</td>
         <td>${bars(w.sent)}</td>
         <td>${bars(w.defStart)}${w.reinforced ? `<div class="t-cav">+${fmt(w.reinforced)} reinforced</div>` : ''}</td>
-        <td>${result}${w.skipped ? '' : `<div class="small muted nowrap">${w.r.rounds} rounds · smaller army ${fmt(w.armyMin)}</div>`}</td>
+        <td>${result}${w.skipped ? '' : `<div class="small muted nowrap">${w.r.rounds} rounds</div>`}</td>
         <td class="num">${w.skipped ? 0 : fmt(w.r.lost[mine])}</td>
         <td class="num">${w.skipped ? 0 : fmt(w.r.lost[foe])}</td>
         ${extra || ''}
@@ -146,32 +151,27 @@ function holdResults(c, mc) {
       : { draw: ['draw', `Holds ${h.held} of ${h.total}, then ${fell} is a draw, so it isn't held`],
         timeout: ['draw', `Holds ${h.held} of ${h.total}, then ${fell} has no result (round limit reached)`] }[h.fail.kind]
       || ['lose', `Holds ${h.held} of ${h.total}, then falls to ${fell} (${fmt(h.fail.foeLeft)} attackers left)`];
-  return `
-    <div class="verdict ${verdict[0]}">${esc(verdict[1])} <span class="small" style="font-weight:400">average fights</span></div>
-    <div class="kpis">
-      <div class="kpi"><div class="k">Chance to hold every wave</div><div class="v">${pct(mc.holdAll, 1)}</div></div>
-      <div class="kpi"><div class="k">Average waves held</div><div class="v">${fmt(mc.avgWavesHeld, 2)} / ${h.total}</div></div>
-      <div class="kpi"><div class="k">Chance a draw ends it</div><div class="v">${pct(mc.drawByWave[last], 1)}</div></div>
-      <div class="kpi"><div class="k">Chance it falls</div><div class="v">${pct(mc.winByWave[last], 1)}</div></div>
-      <div class="kpi"><div class="k" title="Counts as 0 if it falls">Average troops left</div><div class="v">${fmt(mc.avgHoldLeft)}</div></div>
-    </div>
-    <div class="tablewrap" style="margin-top:12px"><table class="small">
+  return [`
+    <div class="verdict ${verdict[0]}">${esc(verdict[1])} <small>Average fights</small></div>
+    ${oddsBar([['Chance to hold every wave', mc.holdAll, 'c-good'], ['Chance a draw ends it', mc.drawByWave[last], 'c-draw'], ['Chance it falls', mc.winByWave[last], 'c-bad'], rest(mc.holdAll + mc.drawByWave[last] + mc.winByWave[last], 'No result')])}
+    <dl class="form">
+      <dt>Average waves held</dt><dd class="mono">${fmt(mc.avgWavesHeld, 2)} of ${h.total}</dd>
+      <dt title="Counts as 0 if it falls">Average troops left</dt><dd class="mono">${fmt(mc.avgHoldLeft)}</dd>
+    </dl>`, `<div class="tablewrap"><table>
       <tr><th>Wave</th><th>Rally</th><th>Garrison before</th><th>Result</th><th class="num">You lose</th><th class="num">They lose</th><th class="num">Garrison left</th><th class="num">Chance all held so far</th></tr>
       ${c.waves.map((w, k) => {
     const after = !!h.fail && k > h.fail.index;
     const result = after ? '<span class="badge">not counted: it already fell</span>' : w.skipped ? `<span class="badge">${esc(w.reason)}</span>`
       : { defender: '<span class="badge ok">holds</span>', attacker: '<span class="badge bad">falls</span>', draw: '<span class="badge warn">draw</span>', timeout: '<span class="badge warn">no result</span>' }[w.r.winner];
-    return waveRow(w, k, { result, mine: 1, foe: 0, after, chances: `<td class="num">${pct(mc.holdByWave[k])}<div class="small muted">draw ${pct(mc.drawByWave[k])}</div></td>` });
+    return waveRow(w, k, { result, mine: 1, foe: 0, after, chances: `<td class="num">${pct(mc.holdByWave[k])}${draws(mc.drawByWave[k])}</td>` });
   }).join('')}
-    </table></div>
-    <p class="small muted">How to read this ${help('reading the result', `The chances come from ${mc.runs} random sequences. A wave only counts as held if your garrison survives and the whole rally is wiped out. Draws don't count.\n\nCounting stops at the first wave that isn't held. Later waves are still shown, because reinforcements may keep fighting. The app doesn't guess who keeps the building after a draw.`)}</p>`;
+    </table></div>`];
 }
 
 function holdSearchCard() {
-  return `<div class="card wide">
-    <div class="actionbar"><button class="primary" data-act="searchwaves" ${waves().length ? '' : 'disabled'}>Find a garrison for these waves</button>
-      ${help('finding a garrison for these waves', 'Looks for one garrison to face every wave in order, using your settings from Find a winning garrison. It ranks them by waves held, then troops left. Your waves don\'t change.')}</div>
-  </div>`;
+  return section('Find a garrison', `<button class="primary" data-act="searchwaves" ${waves().length ? '' : 'disabled'}>Find a garrison for these waves</button>`, {
+    info: help('finding a garrison for these waves', 'Looks for one garrison to face every wave in order, using your settings from Find a winning garrison. It ranks them by waves held, then troops left. Your waves don\'t change.'),
+  });
 }
 
 // ---------- rally: break ----------
@@ -192,29 +192,23 @@ function breakResults(c, mc) {
   const verdict = c.brokenBy === 'draw' ? ['draw', `Draw on wave ${c.brokenAt + 1}: both sides are wiped out, so it isn't a win`]
     : c.brokenAt != null ? ['win', `Garrison broken on wave ${c.brokenAt + 1}`]
       : ['lose', `Garrison holds after ${n} wave${n > 1 ? 's' : ''}: ${fmt(left)} troops left (${fmt(left / (c.defStartTotal || 1) * 100, 1)}%)`];
-  return `
-    <div class="verdict ${verdict[0]}">${verdict[1]} <span class="small" style="font-weight:400">average fights</span></div>
-    <div class="kpis">
-      <div class="kpi"><div class="k">Chance to break it</div><div class="v">${pct(mc.winByWave[last], 1)}</div></div>
-      <div class="kpi"><div class="k">Chance a draw ends it</div><div class="v">${pct(mc.drawByWave[last], 1)}</div></div>
-      <div class="kpi"><div class="k">You lose</div><div class="v">${fmt(c.lostA)}</div></div>
-      <div class="kpi"><div class="k">Garrison loses</div><div class="v">${fmt(c.lostD)}</div></div>
-    </div>
-    <details style="margin-top:10px" ${keepOpen('chain.more')}><summary>More numbers</summary><div class="kpis minor">
-      <div class="kpi"><div class="k">Losses, theirs / yours</div><div class="v">${fmt(c.lostA ? c.lostD / c.lostA : Infinity, 2)}</div></div>
-      <div class="kpi"><div class="k">Dead: you / them</div><div class="v">${fmt(deadA)} / ${fmt(deadD)}</div></div>
-    </div></details>
-    <div class="tablewrap" style="margin-top:12px"><table class="small">
+  return [`
+    <div class="verdict ${verdict[0]}">${verdict[1]} <small>Average fights</small></div>
+    ${oddsBar([['Chance to break it', mc.winByWave[last], 'c-good'], ['Chance a draw ends it', mc.drawByWave[last], 'c-draw'], rest(mc.winByWave[last] + mc.drawByWave[last], 'Chance it isn\'t broken', 'c-bad', true)])}
+    <div class="tablewrap"><table class="fixed fit">
+      <tr><th class="w-type"></th><th class="num">Casualties</th><th class="num">Dead</th><th class="num">Left</th></tr>
+      <tr><td>You</td><td class="num">${fmt(c.lostA)}</td><td class="num">${fmt(deadA)}</td><td class="num">${fmt(c.waves.reduce((x, w) => x + (w.r ? sum(w.r.remaining[0]) : sum(w.sent)), 0))}</td></tr>
+      <tr><td>Garrison</td><td class="num">${fmt(c.lostD)}</td><td class="num">${fmt(deadD)}</td><td class="num">${fmt(left)}</td></tr>
+    </table></div>`, `<div class="tablewrap"><table>
       <tr><th>Wave</th><th>You sent</th><th>Garrison before</th><th>Result</th><th class="num">You lose</th><th class="num">They lose</th><th class="num">Dead, you / them</th><th class="num">Garrison left</th><th class="num">Chance broken by now</th><th></th></tr>
       ${c.waves.map((w, k) => waveRow(w, k, {
     mine: 0, foe: 1,
     result: w.skipped ? `<span class="badge">${esc(w.reason)}</span>` : w.r.winner === 'attacker' ? '<span class="badge ok">breaks it</span>' : w.r.winner === 'defender' ? '<span class="badge bad">rally wiped</span>' : `<span class="badge warn">${w.r.winner === 'draw' ? 'draw' : 'no result'}</span>`,
     extra: `<td class="num">${fmt(dead[k].att)} / ${fmt(dead[k].def)}</td>`,
-    chances: `<td class="num">${pct(mc.winByWave[k])}<div class="small muted">draw ${pct(mc.drawByWave[k])}</div></td>
-        <td>${sum(w.defLeft) > 0 ? `<button class="ghost small" data-act="findnext" data-k="${k}" title="Search for the rally that best finishes what this wave left">Find next rally</button>` : ''}</td>`,
+    chances: `<td class="num">${pct(mc.winByWave[k])}${draws(mc.drawByWave[k])}</td>
+        <td>${sum(w.defLeft) > 0 ? `<button data-act="findnext" data-k="${k}" title="Search for the rally that best finishes what this wave left">Find next rally</button>` : ''}</td>`,
   })).join('')}
-    </table></div>
-    <p class="small muted">How to read this ${help('reading the result', `The chances come from ${mc.runs} random chains. The garrison only counts as broken if your rally still has troops left. Draws are shown separately, and the app doesn't guess who keeps the building.\n\nFind next rally searches for a rally to beat what's left after that wave.`)}</p>`;
+    </table></div>`];
 }
 
 function findNext(k) {
@@ -247,23 +241,21 @@ function chainOptCard() {
   const pool = genPool().filter(p => p.count > 0);
   const running = !!session.jobs.chainopt;
   const plans = session.chainPlans;
-  return `<div class="card wide">
-    <h2>Plan every wave ${help('planning every wave', `Finds joiners and troop mixes for every wave that break the garrison with the fewest losses. If nothing breaks it, a draw ranks next, then the plan that leaves the fewest troops.\n\nEach wave keeps its own leaders, stats, size and reinforcements. Extra waves use My rally.\n\nJoiners come from Find a winning rally. If that search uses your players, this uses its Choose heroes list instead. With All joiners there's no player limit, so it doesn't matter how often players can join.`)}</h2>
-    <div class="actionbar" style="margin:8px 0">
-      <label>Waves <select data-bind="rally.chainOpt.waves" data-num data-rerender-chain>${opts([1, 2, 3, 4].map(v => [v, v]), o.waves)}</select></label>
-      <div class="segmented" role="radiogroup" aria-label="How often each player can join">
+  const field = (label, control, top) => `<dt${top ? ' class="top-align"' : ''}>${label}</dt><dd>${control}</dd>`;
+  return section('Plan every wave', `<dl class="form">
+      ${field('Waves', `<select data-bind="rally.chainOpt.waves" data-num data-rerender-chain aria-label="Waves">${opts([1, 2, 3, 4].map(v => [v, v]), o.waves)}</select>`)}
+      ${field('Players', `<div class="segmented" role="radiogroup" aria-label="How often each player can join">
         <label><input type="radio" name="co-shared" data-bind="rally.chainOpt.shared" value="1" data-bool ${o.shared ? 'checked' : ''}>Players join once</label>
         <label><input type="radio" name="co-shared" data-bind="rally.chainOpt.shared" value="" data-bool ${o.shared ? '' : 'checked'}>Players can rejoin</label></div>
-      ${help('how often players can join', 'Players join once: for a double rally, where each player can only be in one wave.\nPlayers can rejoin: for rallies far enough apart that players can come back.')}
-      <label>Test troop mixes every <select data-bind="rally.chainOpt.step" data-num>${opts([[25, '25%'], [20, '20%'], [10, '10% (slower)']], o.step)}</select></label>
-    </div>
-    <div class="small muted">${T.map((t, i) => `Wave ${i + 1}: ${esc(trioNames(t.side))} · ${fmt(t.capacity)} troops${presetBadge(t.side)}`).join(' &nbsp;·&nbsp; ')}</div>
-    <div class="small muted">Joiners: ${state.rally.search.poolSource === 'all' ? `all ${pool.length} heroes, no player limit` : `${pool.length} chosen heroes, ${fmt(pool.reduce((a, p) => a + p.count, 0))} players`}${+job().maxGen ? `, up to Gen ${+job().maxGen}` : ''}</div>
-    <div class="row" style="margin-top:8px"><button class="primary" data-act="optchain" ${running ? 'disabled' : ''}>Plan ${+o.waves || 1} wave${+o.waves > 1 ? 's' : ''}</button>
-      <button class="ghost" data-act="cancelopt" ${running ? '' : 'hidden'}>Cancel</button></div>
+        ${help('how often players can join', 'Players join once: for a double rally, where each player can only be in one wave.\nPlayers can rejoin: for rallies far enough apart that players can come back.')}`)}
+      ${field('Test troop mixes every', `<select data-bind="rally.chainOpt.step" data-num aria-label="Troop mix step">${opts([[25, '25%'], [20, '20%'], [10, '10% (slower)']], o.step)}</select>`)}
+      ${field('Leaders', `<div>${T.map((t, i) => `<div>Wave ${i + 1}: ${esc(trioNames(t.side))}, ${fmt(t.capacity)} troops${presetBadge(t.side)}</div>`).join('')}</div>`, true)}
+      ${field('Joiners', `${state.rally.search.poolSource === 'all' ? `all ${pool.length} heroes, no player limit` : `${pool.length} chosen heroes, ${fmt(pool.reduce((a, p) => a + p.count, 0))} players`}${+job().maxGen ? `, up to Gen ${+job().maxGen}` : ''}`)}
+    </dl>
+    <div class="row"><button class="primary" data-act="optchain" ${running ? 'disabled' : ''}>Plan ${+o.waves || 1} wave${+o.waves > 1 ? 's' : ''}</button>
+      <button data-act="cancelopt" ${running ? '' : 'hidden'}>Cancel</button></div>
     <div class="progress" id="co-prog" ${running ? '' : 'hidden'}><div></div></div>
-    <div id="co-out">${plans ? planHtml(plans) : ''}</div>
-  </div>`;
+    <div id="co-out">${plans ? planHtml(plans) : ''}</div>`, { info: help('planning every wave', `Finds joiners and troop mixes for every wave that break the garrison with the fewest losses. If nothing breaks it, a draw ranks next, then the plan that leaves the fewest troops.\n\nEach wave keeps its own leaders, stats, size and reinforcements. Extra waves use My rally.\n\nJoiners come from Find a winning rally. If that search uses your players, this uses its Choose heroes list instead. With All joiners there's no player limit, so it doesn't matter how often players can join.`) });
 }
 
 async function runChainOpt() {

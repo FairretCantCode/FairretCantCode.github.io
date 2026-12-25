@@ -4,12 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Garrison · FairretCantCode's Kingshot Rally Calculator</title>
-  <link rel="stylesheet" href="styles.css?v=5ccc4d045a">
-  <link rel="stylesheet" href="ocr.css?v=af0ecfd33e" data-ocr-css>
+  <link rel="stylesheet" href="styles.css?v=449af0706e">
+  <link rel="stylesheet" href="ocr.css?v=7ff8d46c54" data-ocr-css>
   <!-- Made by scripts/version_files.mjs. Run it after changing any script or stylesheet. -->
   <script type="importmap" id="versions">
   { "imports": {
-    "./js/app.js": "./js/app.js?v=02015f206d",
+    "./js/app.js": "./js/app.js?v=c2f575ab22",
     "./js/army.js": "./js/army.js?v=87886dac52",
     "./js/badge-refs.js": "./js/badge-refs.js?v=7373c539d6",
     "./js/casualties.js": "./js/casualties.js?v=d15b4984fa",
@@ -30,28 +30,28 @@
     "./js/ocr-order.js": "./js/ocr-order.js?v=4897d3af3b",
     "./js/ocr-patch.js": "./js/ocr-patch.js?v=c65a272c81",
     "./js/ocr-report.js": "./js/ocr-report.js?v=7ca2ee2ba7",
-    "./js/ocr-ui.js": "./js/ocr-ui.js?v=9037c5d72e",
+    "./js/ocr-ui.js": "./js/ocr-ui.js?v=1d32856a66",
     "./js/ocr.js": "./js/ocr.js?v=1bc1de0a0b",
     "./js/presets.js": "./js/presets.js?v=e2d1674db4",
     "./js/roles.js": "./js/roles.js?v=60d1880fe4",
     "./js/roster.js": "./js/roster.js?v=4175a71923",
-    "./js/save-file.js": "./js/save-file.js?v=deb483e255",
+    "./js/save-file.js": "./js/save-file.js?v=7fbabd551a",
     "./js/scenarios.js": "./js/scenarios.js?v=2f251ba870",
     "./js/side-upgrade.js": "./js/side-upgrade.js?v=adba082803",
     "./js/skill-rule.js": "./js/skill-rule.js?v=47a96153a5",
     "./js/solver.js": "./js/solver.js?v=731681474d",
     "./js/state.js": "./js/state.js?v=dc664f32b8",
     "./js/storage.js": "./js/storage.js?v=3dfe6dc686",
-    "./js/ui-troops.js": "./js/ui-troops.js?v=d64b5aad48",
-    "./js/ui/chain.js": "./js/ui/chain.js?v=d6b7c591b0",
-    "./js/ui/data.js": "./js/ui/data.js?v=861880db18",
-    "./js/ui/database.js": "./js/ui/database.js?v=e772cfe3b9",
-    "./js/ui/dom.js": "./js/ui/dom.js?v=af2ecd580c",
-    "./js/ui/ocr-panel.js": "./js/ui/ocr-panel.js?v=4261c6d98c",
-    "./js/ui/search.js": "./js/ui/search.js?v=8a74022ee0",
-    "./js/ui/side.js": "./js/ui/side.js?v=554516d802",
-    "./js/ui/simulate.js": "./js/ui/simulate.js?v=67b46b1aa9",
-    "./js/ui/threats.js": "./js/ui/threats.js?v=f2dd0d5a04",
+    "./js/ui-troops.js": "./js/ui-troops.js?v=22419939e2",
+    "./js/ui/chain.js": "./js/ui/chain.js?v=855145c91c",
+    "./js/ui/data.js": "./js/ui/data.js?v=d9a99f0d15",
+    "./js/ui/database.js": "./js/ui/database.js?v=e4034224bb",
+    "./js/ui/dom.js": "./js/ui/dom.js?v=6b12d5d4a4",
+    "./js/ui/ocr-panel.js": "./js/ui/ocr-panel.js?v=a7f55af703",
+    "./js/ui/search.js": "./js/ui/search.js?v=52cc70a90d",
+    "./js/ui/side.js": "./js/ui/side.js?v=0a6faad56b",
+    "./js/ui/simulate.js": "./js/ui/simulate.js?v=39a1ccd52c",
+    "./js/ui/threats.js": "./js/ui/threats.js?v=46b7bb6db8",
     "./js/ui/view.js": "./js/ui/view.js?v=7a46bca028"
   } }
   </script>
@@ -76,7 +76,7 @@
         <div class="menu-actions">
           <button id="btn-export">Export both setups</button>
           <label class="btnlike">Import…<input type="file" id="btn-import" class="visually-hidden" accept=".json"></label>
-          <button class="ghost danger" id="btn-reset">Reset Garrison…</button>
+          <button class="danger" id="btn-reset">Reset Garrison…</button>
         </div>
       </div>
     </details>
@@ -113,6 +113,6 @@
         .then(() => location.reload());
     });
   </script>
-  <script type="module" src="js/app.js?v=02015f206d"></script>
+  <script type="module" src="js/app.js?v=c2f575ab22"></script>
 </body>
 </html>

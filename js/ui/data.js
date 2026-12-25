@@ -14,10 +14,10 @@ export function renderNotice() {
   const box = (text, buttons = '') => `<div class="notice"><span>${text}</span>${buttons ? `<span class="row">${buttons}</span>` : ''}</div>`;
   const html = [
     conflict ? box(`<b>Not saving: this ${JOB_NAMES[JOB]} setup was ${conflict.missing ? 'deleted from this browser\'s saved data' : 'changed in another window, or by an import'}.</b> Choose which version to keep.`,
-      `<button class="ghost small" data-act="loadnewer">${conflict.missing ? 'Start again without this window\'s version' : 'Load the newer version'}</button><button class="ghost small danger" data-act="keepmine">Keep this window's version</button>`) : '',
-    jobError ? box(`<b>This ${JOB_NAMES[JOB]} setup isn't being saved:</b> ${esc(jobError)} Use Export to keep a copy.`, '<button class="ghost small" data-act="retrysave">Try again</button>') : '',
-    sharedError ? box(`<b>Custom hero changes aren't being saved:</b> ${esc(sharedError)} Use Export to keep a copy.`, '<button class="ghost small" data-act="retrysave">Try again</button>') : '',
-    ...warnings.map((w, i) => box(esc(w), `<button class="ghost small" data-act="hidewarning" data-i="${i}">Dismiss</button>`)),
+      `<button data-act="loadnewer">${conflict.missing ? 'Start again without this window\'s version' : 'Load the newer version'}</button><button class="danger" data-act="keepmine">Keep this window's version</button>`) : '',
+    jobError ? box(`<b>This ${JOB_NAMES[JOB]} setup isn't being saved:</b> ${esc(jobError)} Use Export to keep a copy.`, '<button data-act="retrysave">Try again</button>') : '',
+    sharedError ? box(`<b>Custom hero changes aren't being saved:</b> ${esc(sharedError)} Use Export to keep a copy.`, '<button data-act="retrysave">Try again</button>') : '',
+    ...warnings.map((w, i) => box(esc(w), `<button data-act="hidewarning" data-i="${i}">Dismiss</button>`)),
   ].join('');
   if (shown === html) return; // unchanged: don't announce it again to screen readers
   shown = html;
@@ -60,7 +60,7 @@ export async function openImport(file) {
       <h2>Import ${esc(file.name || 'file')}</h2>
       <p class="small muted">${parsed.kind === 'old' ? 'This file is from the earlier version of the app, which only had the Rally setup. ' : ''}Choose what to replace. To keep a copy of your current data, export it first.</p>
       ${[...JOBS, 'shared'].map(row).join('')}
-      <div class="row" style="margin-top:8px"><button class="primary" data-act="doimport">Import</button><button class="ghost" data-act="cancelimport">Cancel</button></div>
+      <div class="row" style="margin-top:8px"><button class="primary" data-act="doimport">Import</button><button data-act="cancelimport">Cancel</button></div>
     </div>`;
   el.querySelector('input')?.focus?.();
 }

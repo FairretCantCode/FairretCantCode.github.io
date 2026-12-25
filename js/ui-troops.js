@@ -46,12 +46,12 @@ export function migrateSide(side, role) {
 export function tierPicker(path, id, { def = null, key, title = '' } = {}) {
   const p = parseTier(id);
   const sel = !p ? '' : p.avg ? 'avg' : p.level;
-  const tiers = [...(def == null ? [] : [['', `${tierLabel(def)} (def)`]]), ...TIERS.map(n => [n, `T${n}`]), ['avg', 'Avg Lv']];
+  const tiers = [...(def == null ? [] : [['', `${tierLabel(def)} (def)`]]), ...TIERS.map(n => [n, `T${n}`]), ['avg', 'Avg']];
   return `<span class="tierpick" data-tierpick="${esc(path)}" data-key="${esc(key)}" title="${esc(title)}">
     <select class="tiersel" data-part="tier" aria-label="${esc(title)} tier">${options(tiers, sel)}</select>
-    ${p?.avg ? `<input type="text" inputmode="decimal" class="avglevel" data-part="level" value="${p.level}" aria-label="Average level" title="Average level from a battle report, e.g. 8.4">` : ''}
+    ${p?.avg ? `<input type="text" inputmode="decimal" class="avglevel" data-part="level" value="${p.level}" aria-label="Average level" title="Average level from a battle report, such as 8.4. Its stats are approximate, because the real mix of tiers is unknown.">` : ''}
     ${p ? `<select class="tiersel" data-part="tg" aria-label="${esc(title)} TrueGold level">${options(TG_LEVELS.map(g => [g, `TG${g}`]), p.tg)}</select>` : ''}
-    ${p ? confBadge(id) : ''}</span>`;
+    ${p && !p.avg ? confBadge(id) : ''}</span>`;
 }
 export function confBadge(id) {
   const s = tierStats(id);
@@ -108,10 +108,13 @@ export function widgetMayDoubleCount(side) {
   return side.statMode !== 'build' && side.leaderPreset === 'none'
     && TYPES.some(t => { const L = side.leaders[t], w = WIDGETS[L.hero]; return w && w.role === side.role && widgetPct(L.widget) > 0; });
 }
-export function widgetReportToggle(key, side) {
-  const warn = widgetMayDoubleCount(side) ? `<p class="note warnbox" role="note"><b>Unconfirmed:</b> report totals may already include widget skills. ${side.widgetInReport ? "They're left out here, so this side may be too weak." : "They're added here, so they may be counted twice."} Try it both ways. If the winner changes, it's too close to call.</p>` : '';
-  if (!warn && !side.widgetInReport) return ''; // it can't change anything
-  return `${warn}<label class="chk small" title="Sources disagree on whether report totals include an active widget skill. Tick this if yours do, so it isn't counted twice. Has no effect in account-only mode."><input type="checkbox" data-bind="${key}.widgetInReport" data-rerender="${key}" ${side.widgetInReport ? 'checked' : ''}> My report already includes the widget skill</label>`;
+// help: the page's info icon helper (this file can't import it without a cycle).
+export function widgetReportToggle(key, side, help = () => '') {
+  const matters = widgetMayDoubleCount(side);
+  if (!matters && !side.widgetInReport) return ''; // it can't change anything
+  const warn = !matters ? '' : `<span>${side.widgetInReport ? 'Widget skills are left out, so this side may be too weak.' : 'Widget skills may be counted twice.'}</span>`;
+  return `<div class="note warnline${matters ? ' warnbox' : ''}" role="note">${warn}<label class="chk"><input type="checkbox" data-bind="${key}.widgetInReport" data-rerender="${key}" ${side.widgetInReport ? 'checked' : ''}> My report already includes them</label>
+    ${help('widget skills in reports', 'Unconfirmed: sources disagree on whether report totals already include active widget skills. Tick this if yours do, so they aren\'t counted twice.\n\nIf you\'re not sure, try it both ways. If the winner changes, it\'s too close to call. This has no effect with Account only.')}</div>`;
 }
 // Lethality / Health % the gear boxes fall back to (same rule as heroContribution).
 export function gearDefault(side, t, hero) {

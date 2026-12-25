@@ -95,23 +95,33 @@ node scripts/version_files.mjs
   the app's scripts.
 
 ## Interface rules
-Keep the pages short: show what's needed now, and keep the rest one click away.
-- **Explanations** go in a `help(topic, text)` "?" button, not in paragraphs. Keep them short, and
-  say "average fight", not "expected value".
-- **Sections people rarely need** use `panel(id, title, body)`. They start closed, with a short
+Keep the pages short and lined up: show what's needed now, and keep the rest one click away.
+- **One layout for every section:** use `section(title, body, { info, tools })`. Its heading, info
+  icon and options go in the left column, and its content goes in the right one, so everything
+  starts on the same line. Use `full: true` only for long tables. There are no boxes around
+  sections, only a line between them.
+- **Explanations** go in a `help(topic, text)` info icon, straight after the heading or label they
+  explain. Keep them short, and say "average fight", not "expected value".
+- **Sections people rarely need** use `panel(id, title, body)`. Closed, they're one line with a short
   summary (`meta`). They stay as the user left them until the page is reloaded. Use
   `keepOpen(id)` for a small `<details>`.
-- **Warnings that can change a result or lose data stay visible**, outside closed sections and help.
-  Examples: possible double counting, troops over the capacity, presets in the wrong role,
+- **Warnings that can change a result or lose data stay visible**, outside closed sections and info
+  icons. Examples: possible double counting, troops over the capacity, presets in the wrong role,
   out-of-date results and saving conflicts. `test/ui.test.js` checks several of these.
 - **Hidden settings** that change results also show a label: next to the Settings menu, or on a
   closed section. Players' own tiers always show if they're set.
-- **Results** start with the answer, then a few main numbers. Put the rest under "Details" or "More
-  numbers". Each tab has one main (gold) button.
-- **Choosing one of a few options** uses `.segmented` radio buttons. Everything works with a
-  keyboard, and nothing scrolls sideways on a 375px-wide phone, except inside a table.
+- **Tables you type in** use `<table class="fixed">` with the shared column widths (`w-type`,
+  `w-tier`, `w-hero` and so on), so columns line up between tables. Controls fill their cells and
+  are all the same height. Anything worked out from a box goes under it (`.alt`).
+- **Labelled fields** use `<dl class="form">`: labels on the left, controls on the right.
+- **Results** start with the answer, then one bar for the chances (`oddsBar` in `simulate.js`), then
+  a few numbers. Put the rest under "More" or in a panel. Don't repeat what every row shares: say it
+  once above the table. Each section has at most one main (gold) button.
+- **Choosing one of a few options** uses `.segmented`. Everything works with a keyboard, and nothing
+  scrolls sideways on a 375px-wide phone, except inside a table.
 
-These helpers are in `js/ui/dom.js`.
+`section`, `panel`, `help` and `keepOpen` are in `js/ui/dom.js`. `styles.css` is ordered by part:
+layout, controls, tables, results. Change the rule that's there instead of adding one that overrides it.
 
 ## How armies are ranked
 The exact rules are in `js/objectives.js`. Goals are compared in order and never added into one
@@ -146,7 +156,7 @@ leaves the least garrison. A draw ranks between the two.
 **Random fights decide the top rows.** Expected-value fights choose a shortlist: the top 6, the best
 split of other joiner sets up to 12 rows, and the best result of each army type. Joiner sets that
 tie in expected value but roll different chance skills are added (up to 2 for each). The shortlist is
-then ordered by 200 random fights per opponent (rows marked MC):
+then ordered by 200 random fights per opponent (rows with a chance shown):
 - **Rally:** win chance in 5-point steps, then fewest average losses. If the chance is about 0:
   most garrison destroyed, then fewest losses.
 - **Possible rallies:** the worst hold chance, the average hold chance (both in 5-point steps),
@@ -364,7 +374,7 @@ lower. Kingshot doesn't publish the real order.
 ### Average troop levels from battle reports
 A report's "Lv. 8.4" is the average level of that troop type, and the TrueGold badge is an average
 too (kingshotguide.org's battle report guide, seen only in search results because the page was
-gone). "Lv. 10.1" is not T10 TG1. Pick "Avg Lv" in a tier menu, or in code:
+gone). "Lv. 10.1" is not T10 TG1. Pick "Avg" in a tier menu, or in code:
 
 ```js
 import { resolveLevel } from './db.js';

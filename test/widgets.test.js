@@ -108,6 +108,9 @@ console.log('ok: widgets (levels, roles, presets, build vs report, migration)');
   assert.ok(widgetMayDoubleCount(mk({ role: 'garrison' }, 'Eric'))); // garrison-only skill
   assert.ok(!widgetMayDoubleCount(mk({ statMode: 'build' })));
   assert.ok(!widgetMayDoubleCount(mk({ leaderPreset: 'offense' })));
-  assert.ok(/Unconfirmed/.test(widgetReportToggle('rally.mine', mk())) && /left out here/.test(widgetReportToggle('rally.mine', mk({ widgetInReport: true }))));
+  // Without the info icon, the visible text still warns either way.
+  for (const [side, text] of [[mk(), /warnbox.*may be counted twice/s], [mk({ widgetInReport: true }), /warnbox.*are left out, so this side may be too weak/s]]) assert.match(widgetReportToggle('rally.mine', side), text);
+  assert.match(widgetReportToggle('rally.mine', mk(), (topic, text) => text), /Unconfirmed/);
+  assert.strictEqual(widgetReportToggle('rally.mine', mk({ statMode: 'build' })), '');
 }
 console.log('ok: widget double-count warning');

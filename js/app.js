@@ -57,8 +57,8 @@ function show(tab) {
   if (!TABS.some(([id]) => id === tab)) tab = 'enemy';
   view.tab = tab;
   try { window.localStorage.setItem(TAB_KEY, tab); } catch { /* only a convenience */ }
-  $('#tabs').innerHTML = TABS.map(([id, label], i) =>
-    `<button data-tab="${id}" class="${id === tab ? 'on' : ''}" ${id === tab ? 'aria-current="page"' : ''}>${id === 'db' ? '' : `${i + 1} · `}${label}</button>`).join('');
+  $('#tabs').innerHTML = TABS.map(([id, label]) =>
+    `<button data-tab="${id}" class="${id === tab ? 'on' : ''}" ${id === tab ? 'aria-current="page"' : ''}>${label}</button>`).join('');
   // Only the open tab has content. Every tab is redrawn from state when it opens.
   document.querySelectorAll('.tab').forEach(s => {
     const on = s.id === `tab-${tab}`;
@@ -158,7 +158,7 @@ function toggleHero(el) {
   j.avail.heroes = [...set].sort();
   save();
   const sm = $(`[data-hsum="${key}.${i}"]`);
-  if (sm) sm.textContent = 'heroes they can bring: ' + (j.avail.heroes.join(', ') || (j.hero ? j.hero + ' (picked)' : 'none'));
+  if (sm) sm.textContent = 'Heroes they can bring: ' + (j.avail.heroes.join(', ') || (j.hero ? j.hero + ' (picked)' : 'none'));
 }
 
 document.addEventListener('focusout', e => {

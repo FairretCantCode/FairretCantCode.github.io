@@ -53,15 +53,22 @@ export function famTable(fam) {
 }
 
 // ---------- help tips, collapsible sections and menus ----------
-// "?" button. Click, tap or press Enter to show the text, and Escape or a click elsewhere to close
-// it. For background only: anything that can change a result or lose data must stay visible.
-export const help = (topic, text) => `<button type="button" class="help" data-help="${esc(text)}" aria-label="Help: ${esc(topic)}" aria-expanded="false">?</button>`;
+// Info icon. Click, tap or press Enter to show the text, and Escape or a click elsewhere to close
+// it. It goes straight after the heading or label it explains. For background only: anything that
+// can change a result or lose data must stay visible.
+export const help = (topic, text) => `<button type="button" class="help" data-help="${esc(text)}" aria-label="Help: ${esc(topic)}" aria-expanded="false">i</button>`;
 
-// Card with a heading that opens and closes. `meta` sums it up while it's closed. Once the user
+// One section of a page. The heading, info icon and options (`tools`) go in the left column, and
+// the content in the right one. full: the content needs the whole width, so it goes underneath.
+export const section = (title, body, { info = '', tools = '', full = false } = {}) => `<section class="sec${full ? ' full' : ''}">
+    <div class="sec-head"><div class="sec-title"><h2>${title}</h2>${info}</div>${tools ? `<div class="tools">${tools}</div>` : ''}</div>
+    <div class="sec-body">${body}</div></section>`;
+
+// Section that opens and closes. `meta` sums it up while it's closed. Once the user
 // opens or closes one, it stays that way when the page redraws (until the page is reloaded).
 // `title`, `meta` and `body` are HTML.
 const panelState = new Map();
-export const panel = (id, title, body, { open = false, meta = '', wide = true } = {}) => `<details class="card panel${wide ? ' wide' : ''}" data-panel="${esc(id)}" ${panelState.get(id) ?? open ? 'open' : ''}>
+export const panel = (id, title, body, { open = false, meta = '', full = false } = {}) => `<details class="sec panel${full ? ' full' : ''}" data-panel="${esc(id)}" ${panelState.get(id) ?? open ? 'open' : ''}>
     <summary><h2>${title}</h2>${meta ? `<span class="meta">${meta}</span>` : ''}</summary>
     <div class="panel-body">${body}</div></details>`;
 
@@ -86,6 +93,12 @@ function openTip(button) {
   button.setAttribute('aria-expanded', 'true');
   tip = { el, button };
   const b = button.getBoundingClientRect(), t = el.getBoundingClientRect(), gap = 8;
+  // Beside the icon if there's room, so it doesn't cover what's below. Otherwise under or over it.
+  if (b.right + gap + t.width + gap <= window.innerWidth) {
+    el.style.left = `${b.right + gap}px`;
+    el.style.top = `${Math.max(gap, Math.min(b.top - 12, window.innerHeight - t.height - gap))}px`;
+    return;
+  }
   const below = b.bottom + gap + t.height <= window.innerHeight;
   el.style.left = `${Math.max(gap, Math.min(b.left - 12, window.innerWidth - t.width - gap))}px`;
   el.style.top = `${below ? b.bottom + gap : Math.max(gap, b.top - t.height - gap)}px`;

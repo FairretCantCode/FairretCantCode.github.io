@@ -97,7 +97,7 @@ function askNameDialog(suggested) {
         browser's download folder. To pick a folder each time, turn on your browser's "ask where to
         save" download setting, if it has one, or use desktop Chrome or Edge.</p>
       <div class="row"><span class="spacer"></span>
-        <button type="button" class="ghost" data-cancel>Cancel</button>
+        <button type="button" data-cancel>Cancel</button>
         <button type="submit" class="primary" value="save">Download</button></div>
     </form>`;
     const input = d.querySelector('input');

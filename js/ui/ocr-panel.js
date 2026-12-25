@@ -48,10 +48,8 @@ export function mountOcrPanel(mount, ref) {
   if (!el) {
     el = document.createElement('div');
     el.innerHTML = `
-      <div class="drop" data-drop="${id}" role="button" tabindex="0"><b>Choose screenshots</b> or drop or paste them here<input type="file" accept="image/*" multiple hidden data-file="${id}"></div>
-      <div class="row small" style="margin-top:8px">
-        <label>Read <select data-crop="${id}">${opts([['full', 'both sides'], ['left', 'left side only'], ['right', 'right side only']], 'full')}</select></label>
-      </div>
+      <div class="upload"><div class="drop" data-drop="${id}" role="button" tabindex="0"><b>Choose screenshots</b> or drop or paste them here<input type="file" accept="image/*" multiple hidden data-file="${id}"></div>
+        <label class="small">Read <select data-crop="${id}">${opts([['full', 'both sides'], ['left', 'left side only'], ['right', 'right side only']], 'full')}</select></label></div>
       <div data-ocr="${id}"></div>`;
     panels.set(id, el);
   }

@@ -6,7 +6,7 @@ import { TYPES, TYPE_NAMES, OPS, OP_CODES, STAT_KEYS, STAT_NAMES, tierLabel, can
 import { HERO_STATS, describeSkill, getHero, isNoop } from '../heroes-data.js';
 import {
   perTroopStats, buildSkills, expectedOps, familyValues, countedJoiners,
-  effectiveStats, heroContribution, leaderHeroes, marchTroops,
+  effectiveStats, leaderHeroes, marchTroops,
 } from '../engine.js';
 import { formatQty } from '../numfmt.js';
 import { troopsToRatio } from '../army.js';
@@ -18,7 +18,7 @@ import {
 } from '../state.js';
 import {
   $, fmt, esc, sum, tname, numIn, opts, opName, famTable, firstEff, genOk, genTag, withCurrent,
-  help, panel, keepOpen, keepFocus, registerActions, toast,
+  help, section, panel, keepOpen, keepFocus, registerActions, toast,
 } from './dom.js';
 import { JOB, OTHER_JOB, JOB_NAMES } from '../job.js';
 import { tierPicker, tgSkillToggle, widgetSelect, widgetLine, widgetReportToggle, gearDefault } from '../ui-troops.js';
@@ -58,128 +58,105 @@ export function renderSide(key) {
       .concat(noPreset ? widgetLine(t, s, h) : '').filter(Boolean);
     return `<dt>${tname(t)}</dt><dd>${lines.join('<br>')}</dd>`;
   };
-  el.innerHTML = `
-  <div class="grid">
-    <div class="card wide">
-      <div class="actionbar"><h2>Fill in from screenshots</h2>${help('reading screenshots', 'Use the report page with troops and Stat Bonuses, the Hero Comparison page, or both. Images are read on this device and never uploaded. You check the values before anything changes.')}</div>
-      <div data-ocr-mount="${ref.mode}:${ref.sideId}"></div>
-    </div>
+  const noun = isTarget ? 'garrison' : 'rally';
+  const typeHead = '<th class="w-type">Type</th>';
+  el.innerHTML = `<div>
+    ${section('Screenshots', `<div data-ocr-mount="${ref.mode}:${ref.sideId}"></div>`, { info: help('reading screenshots', 'Use the report page with troops and Stat Bonuses, the Hero Comparison page, or both. Images are read on this device and never uploaded. You check the values before anything changes.') })}
 
-    <div class="card wide">
-      <div class="actionbar" style="margin-bottom:10px"><h2>Troop stats</h2>
-        <div class="segmented" role="radiogroup" aria-label="What these bonuses include">
-          <label><input type="radio" name="${key}-mode" data-bind="${key}.statMode" value="report" data-rerender="${key}" ${s.statMode !== 'build' ? 'checked' : ''}>Report totals</label>
-          <label><input type="radio" name="${key}-mode" data-bind="${key}.statMode" value="build" data-rerender="${key}" ${s.statMode === 'build' ? 'checked' : ''}>Account only</label>
-        </div>
-        ${help('stat bonuses', `Report totals: copied from a battle report, so hero stats and gear are already included.\nAccount only: your own bonuses. Leader hero stats and gear are added for you.\n\nThe leader's bonuses apply to every troop in the ${isTarget ? 'garrison' : 'rally'}. Default tier is used for any player without their own tier.`)}
-      </div>
-      <div class="tablewrap"><table>
-        <tr><th>Type</th><th>Default tier</th>${STAT_KEYS.map(k => `<th class="num">${STAT_NAMES[k]} %</th>`).join('')}<th class="num">Att / troop</th><th class="num">Def / troop</th></tr>
+    ${section('Troop stats', `<div class="tablewrap"><table class="fixed stats">
+        <tr>${typeHead}<th class="w-tier">Tier</th>${STAT_KEYS.map(k => `<th class="num">${STAT_NAMES[k]} %</th>`).join('')}</tr>
         ${TYPES.map(t => `<tr>
           <td>${tname(t)}</td>
           <td>${tierPicker(`${key}.tiers.${t}`, s.tiers[t], { key, title: `${TYPE_NAMES[t]} default` })}</td>
-          ${STAT_KEYS.map(k => `<td class="num">${numIn(`${key}.stats.${t}.${k}`, `aria-label="${TYPE_NAMES[t]} ${STAT_NAMES[k]} %"`)}</td>`).join('')}
-          <td class="num" data-pt="${key}.${t}.att"></td>
-          <td class="num" data-pt="${key}.${t}.def"></td>
-        </tr>${s.statMode === 'build' ? `<tr class="small muted"><td></td><td>with heroes</td>${STAT_KEYS.map(k => `<td class="num" data-eff="${key}.${t}.${k}"></td>`).join('')}<td colspan="2"></td></tr>` : ''}`).join('')}
-      </table></div>
-      ${isTarget ? `<label class="chk" style="margin-top:10px"><input type="checkbox" data-bind="${key}.territory" ${s.territory ? 'checked' : ''}> In alliance territory (+10% Attack and Defense)</label>` : ''}
-    </div>
+          ${STAT_KEYS.map(k => `<td class="num">${numIn(`${key}.stats.${t}.${k}`, `aria-label="${TYPE_NAMES[t]} ${STAT_NAMES[k]} %"`)}${s.statMode === 'build' ? `<span class="alt" data-eff="${key}.${t}.${k}" title="With leader hero stats and gear"></span>` : ''}</td>`).join('')}
+        </tr>`).join('')}
+      </table></div>`, {
+    info: help('troop stats', `Report totals: copied from a battle report, so hero stats and gear are already included.\nAccount only: your own bonuses. Leader hero stats and gear are added for you, and the totals show under each box.\n\nThe leader's bonuses apply to every troop in the ${noun}. Tier is used for any player without their own tier.`),
+    tools: `<div class="segmented" role="radiogroup" aria-label="What these bonuses include">
+          <label><input type="radio" name="${key}-mode" data-bind="${key}.statMode" value="report" data-rerender="${key}" ${s.statMode !== 'build' ? 'checked' : ''}>Report totals</label>
+          <label><input type="radio" name="${key}-mode" data-bind="${key}.statMode" value="build" data-rerender="${key}" ${s.statMode === 'build' ? 'checked' : ''}>Account only</label>
+        </div>
+        ${isTarget ? `<label class="chk" title="+10% Attack and Defense"><input type="checkbox" data-bind="${key}.territory" ${s.territory ? 'checked' : ''}> Alliance territory, +10%</label>` : ''}`,
+  })}
 
     ${s.statMode === 'build' ? heroStatsCard(key) : ''}
 
-    <div class="card wide">
-      <div class="actionbar" style="margin-bottom:10px"><h2>Leader heroes</h2>
-        ${help('leader heroes', `Leaders add their Expedition skills. Legendary heroes use all three, and epic heroes use the first one.${isTarget ? '\n\nEnter the active garrison leader. A higher-power player who joins replaces the leader, and the app doesn\'t check for this.' : ''}`)}
-        <span class="spacer"></span>
-        <label>Preset <select data-bind="${key}.leaderPreset" data-rerender="${key}">${opts(presetOptions(roleOfKey(key), s.leaderPreset, { maxGen: job().maxGen, heroes: H }), s.leaderPreset)}</select></label>
-      </div>
-      ${warnBox(presetWarning(s, roleOfKey(key)))}
-      ${noPreset ? `<div class="tablewrap"><table>
-        <tr><th>Type</th><th>Hero</th><th>Skill levels</th><th>Widget level</th></tr>
+    ${section('Leader heroes', `${warnBox(presetWarning(s, roleOfKey(key)))}
+      ${noPreset ? `<div class="tablewrap"><table class="fixed">
+        <tr>${typeHead}<th class="w-hero">Hero</th><th>Skill levels</th><th class="w-qty">Widget</th></tr>
         ${TYPES.map(t => { const L = s.leaders[t]; const h = H[L.hero]; const n = h ? (h.rarity === 'epic' ? 1 : h.skills.length) : 0; return `<tr>
           <td>${tname(t)}</td>
           <td><select data-bind="${key}.leaders.${t}.hero" data-rerender="${key}" aria-label="${TYPE_NAMES[t]} leader">${opts(withCurrent(leaderOpts(t), L.hero, H), L.hero)}</select></td>
-          <td class="nowrap">${[0, 1, 2].map(k => k < n ? `<select data-bind="${key}.leaders.${t}.lv.${k}" data-num data-rerender="${key}" aria-label="${TYPE_NAMES[t]} skill ${k + 1} level" title="${esc(h.skills[k].name)}">${opts([0, 1, 2, 3, 4, 5].map(l => [l, l]), L.lv[k])}</select>` : '').join(' ')}</td>
+          <td><div class="skills">${[0, 1, 2].map(k => k < n ? `<select data-bind="${key}.leaders.${t}.lv.${k}" data-num data-rerender="${key}" aria-label="${TYPE_NAMES[t]} skill ${k + 1} level" title="${esc(h.skills[k].name)}">${opts([0, 1, 2, 3, 4, 5].map(l => [l, l]), L.lv[k])}</select>` : '').join('')}</div></td>
           <td>${widgetSelect(key, t, s, h)}</td></tr>`; }).join('')}
       </table></div>
-      ${widgetReportToggle(key, s)}
-      ${TYPES.some(t => H[s.leaders[t].hero]) ? `<details ${keepOpen(`${key}.skills`)}><summary>What these skills do</summary><dl class="details-list small">${TYPES.map(skillText).join('')}</dl></details>` : ''}`
-    : '<p class="muted">This preset sets all three heroes, their skills and level-10 widgets.</p>'}
-    </div>
+      ${widgetReportToggle(key, s, help)}
+      ${TYPES.some(t => H[s.leaders[t].hero]) ? `<details ${keepOpen(`${key}.skills`)}><summary>What these skills do</summary><dl class="details-list">${TYPES.map(skillText).join('')}</dl></details>` : ''}`
+    : '<p class="muted">This preset sets all three heroes, their skills and level-10 widgets.</p>'}`, {
+    info: help('leader heroes', `Leaders add their Expedition skills. Legendary heroes use all three, and epic heroes use the first one.${isTarget ? '\n\nEnter the active garrison leader. A higher-power player who joins replaces the leader, and the app doesn\'t check for this.' : ''}`),
+    tools: `<label>Preset <select data-bind="${key}.leaderPreset" data-rerender="${key}">${opts(presetOptions(roleOfKey(key), s.leaderPreset, { maxGen: job().maxGen, heroes: H }), s.leaderPreset)}</select></label>`,
+  })}
 
-    <div class="card wide">
-      <div class="actionbar" style="margin-bottom:10px"><h2>Troops and joiners</h2>
-        ${help('troops and joiners', 'Troops: the leader fills the capacity first, then joiners in order. Anything over the capacity is cut off.\n\nJoiners: only the four with the highest first-skill level add a skill. If there\'s a tie, the first in the list counts. Copies of the same chance skill don\'t stack. A joiner\'s own stats and gear never count.')}
-        <span class="spacer"></span>
-        <label>Capacity ${numIn(`${key}.cap`, 'placeholder="none" style="width:90px"')}</label>
-        <button class="ghost" data-act="swapentry" data-key="${key}" title="Switch how troops are entered. The other format is shown under each row.">⇄ ${ratioMode ? 'Ratio and march' : 'Troop counts'}</button>
-        <button class="ghost" data-act="toggleavail" data-key="${key}" aria-pressed="${!!s.showAvail}" title="Each player's own tiers, and the limits and heroes that searches may use">${s.showAvail ? 'Hide' : 'Show'} player details</button>
-      </div>
-      <div class="tablewrap"><table>
-        <tr><th>#</th><th>Player</th><th>First hero</th><th class="num">Skill</th>
-          ${ratioMode ? `<th class="num t-inf">Infantry %</th><th class="num t-cav">Cavalry %</th><th class="num t-arc">Archer %</th><th class="num">March</th>` : `<th class="num t-inf">Infantry</th><th class="num t-cav">Cavalry</th><th class="num t-arc">Archer</th><th></th>`}
-          <th>Effect</th><th></th></tr>
+    ${section('Troops and joiners', `<div class="tablewrap"><table class="fixed troops">
+        <tr><th class="w-n"></th><th>Player</th><th class="w-first">First hero</th><th class="w-skill">Skill</th>
+          ${TYPES.map(t => `<th class="num w-qty t-${t}">${TYPE_NAMES[t]}${ratioMode ? ' %' : ''}</th>`).join('')}<th class="num w-qty">March</th><th class="w-x"></th></tr>
         ${troopRow(key, -1)}
         ${s.joiners.map((j, i) => troopRow(key, i)).join('')}
-        <tr><td></td><td colspan="3"><b>Total</b></td>${TYPES.map(t => `<td class="num" data-total="${key}.${t}"></td>`).join('')}<td></td><td data-total="${key}.all" colspan="2"></td></tr>
+        <tr class="total"><td></td><td colspan="3">Total</td>${TYPES.map(t => `<td class="num" data-total="${key}.${t}"></td>`).join('')}<td class="num" data-total="${key}.all"></td><td></td></tr>
       </table></div>
-      <div class="row" style="margin-top:10px">
+      <div data-over="${key}"></div>
+      <div class="row">
         <button data-act="addjoiner" data-key="${key}">+ Joiner</button>
-        <button class="ghost" data-act="addjoiners4" data-key="${key}">+ 4 joiners</button>
-      </div>
-    </div>
+        <button data-act="addjoiners4" data-key="${key}">+ 4 joiners</button>
+      </div>`, {
+    info: help('troops and joiners', 'Troops: the leader fills the capacity first, then joiners in order. Anything over the capacity is cut off. Enter counts, or a ratio and march size. The other format shows under each box, and a ratio that doesn\'t add up to 100% is scaled.\n\nJoiners: only the four with the highest first-skill level add a skill. If there\'s a tie, the first in the list counts. Copies of the same chance skill don\'t stack. A joiner\'s own stats and gear never count.\n\nPlayer details: each player\'s own tiers, and the limits and heroes that searches may use.'),
+    tools: `<div class="segmented" role="group" aria-label="How troops are entered">${[['counts', 'Counts'], ['ratio', 'Ratio']].map(([v, label]) => (ratioMode === (v === 'ratio') ? `<span aria-current="true">${label}</span>` : `<button data-act="swapentry" data-key="${key}">${label}</button>`)).join('')}</div>
+        <label>Capacity ${numIn(`${key}.cap`, 'placeholder="none"')}</label>
+        <button data-act="toggleavail" data-key="${key}" aria-pressed="${!!s.showAvail}">${s.showAvail ? 'Hide' : 'Show'} player details</button>`,
+  })}
 
+    <div data-summary="${key}"></div>
     ${copyCard(key)}
     ${panel(`${key}.advanced`, 'Advanced', `${tgSkillToggle(key, s)}
-      <h3 style="margin-top:14px">Custom skill effects</h3>
-      <p class="small muted">Added on top of the leaders and their widgets.</p>
-      <div class="tablewrap"><table class="small">${OP_CODES.map(op => `<tr><td>${opName(op)}</td><td class="num">${numIn(`${key}.leaderOps.${op}`, 'placeholder="0"')}%</td></tr>`).join('')}</table></div>`, { meta: advanced ? `<span class="badge gold">${advanced}</span>` : '' })}
-    <div class="wide" data-summary="${key}"></div>
+      <h3>Custom skill effects ${help('custom skill effects', 'Extra effects, added on top of the leaders and their widgets.')}</h3>
+      <div class="tablewrap"><table class="small">${OP_CODES.map(op => `<tr><td>${opName(op)}</td><td class="num">${numIn(`${key}.leaderOps.${op}`, 'placeholder="0"')} %</td></tr>`).join('')}</table></div>`, { meta: advanced ? `<span class="badge gold">${advanced}</span>` : 'TrueGold skills, custom effects' })}
   </div>`;
   mountOcrPanel($('[data-ocr-mount]', el), ref);
   });
   refreshSide(key);
 }
+// One player. Under each number is what it works out to in the other format, then this player's own
+// tier. With player details open, a second row has their limits, under the same columns.
 function troopRow(key, i) {
   const s = sideAt(key);
   const H = heroes();
   const P = rowPath(key, i);
   const ratioMode = s.entryMode === 'ratio';
   const j = i >= 0 ? s.joiners[i] : null;
+  const who = i < 0 ? 'Leader' : esc(j.player || `Joiner ${i + 1}`);
   const heroOpts = [['', '— none —'], ...Object.keys(H).filter(h => genOk(H[h])).sort().map(h => [h, `${h} — ${firstEff(H[h])}`])];
-  const entry = ratioMode
-    ? TYPES.map(t => `<td class="num">${numIn(`${P.ratio}.${t}`, 'placeholder="%" style="width:60px"')}</td>`).join('') + `<td class="num">${numIn(P.march)}</td>`
-    : TYPES.map(t => `<td class="num">${numIn(`${P.troops}.${t}`)}</td>`).join('') + '<td></td>';
-  const head = i < 0
-    ? `<tr><td>★</td><td><b>Leader</b></td><td></td><td></td>`
-    : `<tr data-jrow="${key}.${i}"><td>${i + 1}</td>
-      <td><input type="text" data-bind="${key}.joiners.${i}.player" value="${esc(j.player)}" placeholder="name"></td>
-      <td><select class="heropickone" data-bind="${key}.joiners.${i}.hero" data-rerender="${key}">${opts(withCurrent(heroOpts, j.hero, H), j.hero)}</select></td>
-      <td class="num"><select data-bind="${key}.joiners.${i}.level" data-num>${opts([0, 1, 2, 3, 4, 5].map(l => [l, l]), j.level)}</select></td>`;
-  const tail = i < 0 ? '<td></td><td></td></tr>'
-    : `<td class="small"><span data-jstatus="${key}.${i}"></span> <span data-jcut="${key}.${i}" class="badge warn" hidden></span></td>
-      <td><button class="icon danger" data-act="rmjoiner" data-key="${key}" data-i="${i}" title="Remove">✕</button></td></tr>`;
   // Tier each player sends per type ('' = the side's default tier from the Troop stats table).
   const tierPath = i < 0 ? `${key}.leaderTiers` : `${key}.joiners.${i}.tiers`;
   const tierSel = t => tierPicker(`${tierPath}.${t}`, getPath(`${tierPath}.${t}`) || '', { def: s.tiers[t], key, title: `${TYPE_NAMES[t]} this player sends` });
   // Shown with the player details, or whenever this player has their own tier (it changes results).
   const tiersShown = s.showAvail || TYPES.some(t => getPath(`${tierPath}.${t}`));
-  const hint = `<tr class="hintrow"><td></td><td colspan="3" class="small muted" data-hint="${key}.${i}"></td>${TYPES.map(t => `<td class="num">${tiersShown ? tierSel(t) : ''}</td>`).join('')}<td></td><td colspan="2"></td></tr>`;
-  let avail = '';
-  if (s.showAvail) {
-    const av = getPath(P.avail) || {};
-    const owned = av.heroes || [];
-    const combat = Object.keys(H).filter(h => genOk(H[h]) && !isNoop(H[h])).sort();
-    avail = `<tr class="availrow"><td></td><td colspan="9" class="small">
-      <b>Search limits</b>
-      ${TYPES.map(t => `<label class="t-${t}">Max ${TYPE_NAMES[t]} ${numIn(`${P.avail}.max.${t}`, 'placeholder="as sent" style="width:76px"')}</label>`).join(' ')}
-      <label>March ${numIn(`${P.avail}.march`, 'placeholder="as sent" style="width:76px"')}</label>
-      ${i >= 0 ? `<details class="heropick"><summary data-hsum="${key}.${i}">Heroes they can bring: ${owned.length ? esc(owned.join(', ')) : `<span class="muted">${j.hero ? esc(j.hero) + ' (picked)' : 'none'}</span>`}</summary>
-        <div class="herogrid">${combat.map(h => `<label class="chk t-${H[h].cls}"><input type="checkbox" data-hero-toggle="${key}.${i}" value="${esc(h)}" ${owned.includes(h) ? 'checked' : ''}> ${esc(h)}</label>`).join('')}</div></details>` : ''}
-    </td></tr>`;
-  }
-  return head + entry + tail + hint + avail;
+  const alt = (part, cls = 'alt') => `<span class="${cls}" data-alt="${key}.${i}.${part}"></span>`;
+  const row = `<tr class="player" ${i < 0 ? '' : `data-jrow="${key}.${i}"`}><td class="lead muted">${i < 0 ? '' : i + 1}</td>
+      ${i < 0 ? '<td colspan="3" class="lead"><b>Leader</b></td>' : `<td><input type="text" data-bind="${key}.joiners.${i}.player" value="${esc(j.player)}" placeholder="name" aria-label="Joiner ${i + 1} name"></td>
+      <td><select data-bind="${key}.joiners.${i}.hero" data-rerender="${key}" aria-label="${who} first hero">${opts(withCurrent(heroOpts, j.hero, H), j.hero)}</select>
+        <span class="alt"><span data-jstatus="${key}.${i}"></span> <span data-jcut="${key}.${i}" class="badge warn" hidden></span></span></td>
+      <td><select data-bind="${key}.joiners.${i}.level" data-num aria-label="${who} first skill level">${opts([0, 1, 2, 3, 4, 5].map(l => [l, l]), j.level)}</select></td>`}
+      ${TYPES.map(t => `<td class="num">${numIn(`${ratioMode ? P.ratio : P.troops}.${t}`, `aria-label="${who} ${TYPE_NAMES[t]}${ratioMode ? ' %' : ''}"`)}${alt(t)}${tiersShown ? tierSel(t) : ''}</td>`).join('')}
+      <td class="num">${ratioMode ? `${numIn(P.march, `aria-label="${who} march"`)}${alt('march')}` : alt('march', 'calc')}</td>
+      <td>${i < 0 ? '' : `<button class="icon danger" data-act="rmjoiner" data-key="${key}" data-i="${i}" title="Remove" aria-label="Remove ${who}">✕</button>`}</td></tr>`;
+  if (!s.showAvail) return row;
+  const owned = (getPath(P.avail) || {}).heroes || [];
+  const combat = Object.keys(H).filter(h => genOk(H[h]) && !isNoop(H[h])).sort();
+  return `${row}<tr class="limits"><td></td><td colspan="3"><span class="lead">Most they can send</span>
+      ${i >= 0 ? `<details class="heropick" ${keepOpen(`${key}.${i}.heroes`)}><summary data-hsum="${key}.${i}">Heroes they can bring: ${owned.length ? esc(owned.join(', ')) : j.hero ? `${esc(j.hero)} (picked)` : 'none'}</summary>
+        <div class="herogrid">${combat.map(h => `<label class="chk t-${H[h].cls}"><input type="checkbox" data-hero-toggle="${key}.${i}" value="${esc(h)}" ${owned.includes(h) ? 'checked' : ''}> ${esc(h)}</label>`).join('')}</div></details>` : ''}</td>
+      ${TYPES.map(t => `<td class="num">${numIn(`${P.avail}.max.${t}`, `placeholder="as sent" aria-label="Most ${TYPE_NAMES[t]} for ${who}"`)}</td>`).join('')}
+      <td class="num">${numIn(`${P.avail}.march`, `placeholder="as sent" aria-label="Largest march for ${who}"`)}</td><td></td></tr>`;
 }
 
 function refreshHints(key) {
@@ -187,18 +164,17 @@ function refreshHints(key) {
   const el = sideRoot(key);
   const ratioMode = s.entryMode === 'ratio';
   [-1, ...s.joiners.map((_, i) => i)].forEach(i => {
-    const c = $(`[data-hint="${key}.${i}"]`, el); if (!c) return;
+    const at = part => $(`[data-alt="${key}.${i}.${part}"]`, el);
+    if (!at('march')) return;
     const tr = getPath(rowPath(key, i).troops) || {};
-    const n = { inf: +tr.inf || 0, cav: +tr.cav || 0, arc: +tr.arc || 0 };
-    if (!sum(n)) { c.textContent = ''; return; }
-    if (ratioMode) {
-      const r = getPath(rowPath(key, i).ratio) || {};
-      const rs = (+r.inf || 0) + (+r.cav || 0) + (+r.arc || 0);
-      c.textContent = `= ${TYPES.map(t => formatQty(n[t]) || '0').join(' / ')}${rs && Math.abs(rs - 100) > 0.05 ? `  (ratios add to ${+rs.toFixed(1)}%, scaled to 100)` : ''}`;
-    } else {
-      const { ratio } = troopsToRatio(n);
-      c.textContent = `= ${ratio.inf}% / ${ratio.cav}% / ${ratio.arc}% · march ${formatQty(sum(n))}`;
-    }
+    const n = { inf: +tr.inf || 0, cav: +tr.cav || 0, arc: +tr.arc || 0 }, total = sum(n);
+    const r = getPath(rowPath(key, i).ratio) || {}, added = (+r.inf || 0) + (+r.cav || 0) + (+r.arc || 0);
+    const { ratio } = troopsToRatio(n);
+    for (const t of TYPES) at(t).textContent = !total ? '' : ratioMode ? formatQty(n[t]) || '0' : `${ratio[t]}%`;
+    const off = ratioMode && total && added && Math.abs(added - 100) > 0.05;
+    at('march').textContent = !ratioMode ? formatQty(total) || '0' : off ? `${+added.toFixed(1)}% total` : '';
+    at('march').classList.toggle('warn', !!off);
+    at('march').title = off ? 'The ratio doesn\'t add up to 100%, so it\'s scaled' : '';
   });
 }
 
@@ -220,21 +196,17 @@ function heroStatsCard(key) {
   const s = sideAt(key);
   const lead = leaderHeroes(s);
   const ph = (t, h, k) => { const d = HERO_STATS[h]; if (!d) return '0'; return k === 'exp' ? d.exp : gearDefault(s, t, h)[k === 'exclLet' ? 'let' : 'hp']; };
-  return `<div class="card wide">
-    <h2>Hero stats and gear ${help('hero stats and gear', 'Each leader adds these bonuses to its own troop type. Grey numbers are used unless you type your hero\'s real ones: the max-star Expedition %, and an estimate for the widget level (only level 10 is published). Hero gear stays with the troop type when you change heroes.')}</h2>
-    <div class="tablewrap"><table class="small">
-      <tr><th>Type</th><th>Hero</th><th class="num">Expedition Attack/Defense %</th><th class="num">Widget Lethality %</th><th class="num">Widget Health %</th>
-        ${STAT_KEYS.map(k => `<th class="num">Gear ${STAT_NAMES[k]} %</th>`).join('')}<th class="num">Adds ${STAT_KEYS.map(k => STAT_NAMES[k]).join(' / ')}</th></tr>
-      ${TYPES.map(t => { const h = lead[t]; return `<tr><td>${tname(t)}</td><td>${h ? esc(h) : '<span class="muted">none</span>'}</td>
-        ${['exp', 'exclLet', 'exclHp'].map(k => `<td class="num">${h ? numIn(`${key}.heroOver.${pathKey(h)}.${k}`, `placeholder="${ph(t, h, k)}"`) : ''}</td>`).join('')}
-        ${STAT_KEYS.map(k => `<td class="num">${numIn(`${key}.heroGear.${t}.${k}`, 'placeholder="0"')}</td>`).join('')}
-        <td class="num mono" data-hc="${key}.${t}"></td></tr>`; }).join('')}
-    </table></div>
-    <div class="row" style="margin-top:10px">Owned heroes ${help('owned heroes', 'Helga and Amadeus boost all your troops as long as you own them, even when they aren\'t leading.')}
-      <label>Helga <select data-bind="${key}.passives.helga" data-num>${opts([0, 1, 2, 3, 4, 5].map(v => [v, v ? v + '★ (+' + 2 * v + '% Atk & Def)' : 'not owned']), s.passives.helga)}</select></label>
-      <label>Amadeus <select data-bind="${key}.passives.amadeus" data-num>${opts([0, 1, 2, 3, 4, 5].map(v => [v, v ? v + '★ (+' + 3 * v + '% Let & HP)' : 'not owned']), s.passives.amadeus)}</select></label>
-    </div>
-  </div>`;
+  const star = (n, text) => [0, 1, 2, 3, 4, 5].map(v => [v, v ? `${v}★, +${n * v}% ${text}` : 'Not owned']);
+  return section('Hero stats and gear', `<div class="tablewrap"><table class="fixed">
+      <tr><th class="w-tier">From the hero</th>${TYPES.map(t => `<th class="num">${tname(t)}${lead[t] ? ` <span class="muted">${esc(lead[t])}</span>` : ''}</th>`).join('')}</tr>
+      ${[['exp', 'Attack and Defense %'], ['exclLet', 'Widget Lethality %'], ['exclHp', 'Widget Health %']].map(([k, label]) => `<tr><td>${label}</td>${TYPES.map(t => { const h = lead[t]; return `<td class="num">${h ? numIn(`${key}.heroOver.${pathKey(h)}.${k}`, `placeholder="${ph(t, h, k)}" aria-label="${esc(h)} ${label}"`) : ''}</td>`; }).join('')}</tr>`).join('')}
+      <tr><th>From gear</th><th></th><th></th><th></th></tr>
+      ${STAT_KEYS.map(k => `<tr><td>${STAT_NAMES[k]} %</td>${TYPES.map(t => `<td class="num">${numIn(`${key}.heroGear.${t}.${k}`, `placeholder="0" aria-label="${TYPE_NAMES[t]} gear ${STAT_NAMES[k]} %"`)}</td>`).join('')}</tr>`).join('')}
+    </table></div>`, {
+    info: help('hero stats and gear', 'Each leader adds these bonuses to its own troop type. Grey numbers are used unless you type your hero\'s real ones: the max-star Expedition %, and an estimate for the widget level (only level 10 is published). Hero gear stays with the troop type when you change heroes.\n\nHelga and Amadeus boost all your troops as long as you own them, even when they aren\'t leading.'),
+    tools: `<label>Helga <select data-bind="${key}.passives.helga" data-num>${opts(star(2, 'Atk, Def'), s.passives.helga)}</select></label>
+      <label>Amadeus <select data-bind="${key}.passives.amadeus" data-num>${opts(star(3, 'Let, HP'), s.passives.amadeus)}</select></label>`,
+  });
 }
 
 export function refreshSide(key) {
@@ -242,27 +214,22 @@ export function refreshSide(key) {
   if (!el || !$(`[data-summary="${key}"]`, el)) return;
   const s = fightSide(sideAt(key), roleOfKey(key));
   const pt = perTroopStats(s);
-  for (const t of TYPES) {
-    const mixTxt = Object.keys(pt[t].mix).length > 1 || !pt[t].mix[canonTier(s.tiers[t])] ? Object.entries(pt[t].mix).sort((a, b) => b[1] - a[1]).map(([tier, f]) => `${tierLabel(tier)} ${fmt(f * 100, 0)}%`).join(' · ') : '';
-    $(`[data-pt="${key}.${t}.att"]`, el).innerHTML = fmt(pt[t].att, 1) + (mixTxt ? `<div class="small muted">${mixTxt}</div>` : '');
-    $(`[data-pt="${key}.${t}.def"]`, el).textContent = fmt(pt[t].def, 1);
-  }
+  const tierText = t => (Object.keys(pt[t].mix).length > 1 || !pt[t].mix[canonTier(s.tiers[t])] ? Object.entries(pt[t].mix).sort((a, b) => b[1] - a[1]).map(([tier, f]) => `${tierLabel(tier)} ${fmt(f * 100, 0)}%`).join(', ') : tierLabel(s.tiers[t]));
   refreshHints(key);
   const m = marchTroops(s);
   const n = m.n;
   for (const t of TYPES) $(`[data-total="${key}.${t}"]`, el).textContent = fmt(n[t]);
-  $(`[data-total="${key}.all"]`, el).innerHTML = `<b class="mono">${fmt(sum(n))}</b>${m.cap !== Infinity ? ` / ${fmt(m.cap)} cap` : ''}${m.rejected > 0 ? ` <span class="badge bad">${fmt(m.rejected)} over cap, not marching</span>` : ''}`;
+  $(`[data-total="${key}.all"]`, el).textContent = fmt(sum(n));
+  $(`[data-over="${key}"]`, el).innerHTML = m.rejected > 0 ? warnBox(`${fmt(m.rejected)} troops are over the capacity of ${fmt(m.cap)}, so they don't march.`) : '';
   s.joiners.forEach((j, i) => {
     const c = $(`[data-jcut="${key}.${i}"]`, el); if (!c) return;
     const want = TYPES.reduce((a, t) => a + (+j.troops?.[t] || 0), 0), got = sum(m.accepted[i + 1]);
     c.hidden = !(want > got);
-    c.textContent = got === 0 ? 'rejected: capacity full' : `cut to ${fmt(got)}`;
+    c.textContent = got === 0 ? 'Doesn\'t march: capacity full' : `Cut to ${fmt(got)}`;
   });
   if (s.statMode === 'build') {
     const eff = effectiveStats(s);
     for (const t of TYPES) for (const k of STAT_KEYS) { const c = $(`[data-eff="${key}.${t}.${k}"]`, el); if (c) c.textContent = fmt(eff[t][k], 2) + '%'; }
-    const lead = leaderHeroes(s);
-    for (const t of TYPES) { const c = $(`[data-hc="${key}.${t}"]`, el); if (c) { const h = heroContribution(s, t, lead[t]); c.textContent = STAT_KEYS.map(k => `+${fmt(h[k], 2)}`).join(' / '); } }
   }
 
   const H = heroes();
@@ -276,24 +243,26 @@ export function refreshSide(key) {
     if (!row) return;
     const counted = countedIdx.has(i);
     row.classList.toggle('counted', counted);
-    let badge = '<span class="badge">troops only</span>';
+    let badge = 'Troops only';
     const hj = getHero(H, j.hero);
-    if (counted && hj && isNoop(hj)) badge = `<span class="badge warn">counted, but ${H[j.hero] ? 'its first skill is non-combat' : 'unknown hero'}: no effect</span>`;
+    if (counted && hj && isNoop(hj)) badge = `<span class="badge warn">Takes a slot with no effect: ${H[j.hero] ? 'not a combat skill' : 'unknown hero'}</span>`;
     else if (counted && H[j.hero]) {
       const isChance = H[j.hero].skills?.[0]?.chance != null;
       const dup = isChance && seenChance.has(j.hero);
       if (isChance) seenChance.add(j.hero);
-      badge = dup ? '<span class="badge warn">duplicate chance skill: no effect</span>'
-        : `<span class="badge gold">counted</span> <span class="muted">${esc(firstEff(H[j.hero], j.level))}</span>`;
-    } else if (j.hero && !(+j.level)) badge = '<span class="badge">skill lvl 0</span>';
+      badge = dup ? '<span class="badge warn">No effect: the same chance skill already counts</span>'
+        : `<span class="badge gold">Counts:</span> ${esc(firstEff(H[j.hero], j.level))}`;
+    } else if (j.hero && !(+j.level)) badge = 'Troops only (skill level 0)';
     st.innerHTML = badge;
   });
 
   const ops = expectedOps(sk);
   const fam = familyValues(ops);
-  $(`[data-summary="${key}"]`, el).innerHTML = panel(`${key}.skillmod`, 'Skill strength', `
-    ${famTable(fam)}
-    <h3 style="margin-top:14px">Effects by code</h3><div class="tablewrap"><table class="small">${Object.entries(ops).filter(([, v]) => v).sort().map(([op, v]) => `<tr><td>${opName(op)}</td><td class="num">${fmt(v, 1)}%</td></tr>`).join('') || '<tr><td class="muted">No skills</td></tr>'}</table></div>`, { meta: `Attack ×${(fam.DamageUp * fam.OppDefenseDown).toFixed(2)} · Defense ×${(fam.OppDamageDown * fam.DefenseUp).toFixed(2)}` });
+  $(`[data-summary="${key}"]`, el).innerHTML = panel(`${key}.skillmod`, 'Strength', `<div class="tablewrap"><table class="fixed">
+      <tr><th class="w-type">Type</th><th>Tier</th><th class="num">Attack per troop</th><th class="num">Defense per troop</th></tr>
+      ${TYPES.map(t => `<tr><td>${tname(t)}</td><td>${tierText(t)}</td><td class="num">${fmt(pt[t].att, 1)}</td><td class="num">${fmt(pt[t].def, 1)}</td></tr>`).join('')}</table></div>
+    <h3>Skills</h3>${famTable(fam)}
+    <h3>Effects by code</h3><div class="tablewrap"><table class="small">${Object.entries(ops).filter(([, v]) => v).sort().map(([op, v]) => `<tr><td>${opName(op)}</td><td class="num">${fmt(v, 1)}%</td></tr>`).join('') || '<tr><td class="muted">No skills</td></tr>'}</table></div>`, { meta: `Skills: attack ×${(fam.DamageUp * fam.OppDefenseDown).toFixed(2)}, defense ×${(fam.OppDamageDown * fam.DefenseUp).toFixed(2)}` });
 }
 
 // For bindTierPickers() in app.js: `path` is the tier's path, `key` its side's key.
@@ -316,14 +285,14 @@ function copyCard(key) {
   const chosen = copySource[destId(key)];
   const pick = chosen && sources.find(x => x.id === chosen.id);
   if (pick) chosen.rev = pick.rev;
-  return panel(`${key}.copy`, 'Copy from another setup', `${error ? warnBox(`The ${JOB_NAMES[OTHER_JOB]} setups can't be read: ${error}.`) : ''}
-      <div class="row"><label>From <select data-copysrc="${key}">${opts([['', 'choose…'], ...sources.map(x => [x.id, `${JOB_NAMES[x.job]}: ${x.label}`])], pick ? pick.id : '')}</select></label></div>
+  return panel(`${key}.copy`, 'Copy a setup', `${error ? warnBox(`The ${JOB_NAMES[OTHER_JOB]} setups can't be read: ${error}.`) : ''}
+      <div class="actionbar"><label>From <select data-copysrc="${key}">${opts([['', 'choose…'], ...sources.map(x => [x.id, `${JOB_NAMES[x.job]}: ${x.label}`])], pick ? pick.id : '')}</select></label></div>
       ${pick ? `${copyPreview(pick.side, sideAt(key))}
-      <div class="row small">
+      <div class="row">
         <button data-act="copyaccount" data-key="${key}">Copy stats only</button>
         <button data-act="copysetup" data-key="${key}">Copy everything</button>
         ${help('copying', `Stats only: default tiers, bonuses, hero stats, gear and owned heroes.\nEverything: also leaders, joiners and troops.\n\nThe territory setting stays the same${pick.role !== roleOfKey(key) ? ', and so does the capacity' : ''}. The setup you copy from never changes.`)}
-      </div>` : ''}`);
+      </div>` : ''}`, { meta: 'From another rally or garrison' });
 }
 
 function copyPreview(from, to) {

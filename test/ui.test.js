@@ -32,8 +32,8 @@ const clean = (page, where) => {
   assert.ok(![...page.root.walk()].some(e => e.hasAttribute('onerror') || (e.tagName === 'img' && e.getAttribute('src') === 'x')), `unescaped HTML: ${where}`);
 };
 const TABS = {
-  rally: ['1 · Target garrison', '2 · My rally', '3 · Simulate', '4 · Find a winning rally', '5 · Rally chain', 'Database'],
-  garrison: ['1 · Incoming rallies', '2 · My garrison', '3 · Simulate', '4 · Find a winning garrison', '5 · Hold successive rallies', 'Database'],
+  rally: ['Target garrison', 'My rally', 'Simulate', 'Find a winning rally', 'Rally chain', 'Database'],
+  garrison: ['Incoming rallies', 'My garrison', 'Simulate', 'Find a winning garrison', 'Hold successive rallies', 'Database'],
 };
 
 // ---------- start page, and the links between pages ----------
@@ -530,10 +530,54 @@ assert.ok(!R.S.setPath('rally.__proto__.polluted', 1) && {}.polluted === undefin
     assert.ok(used.length && used.every(h => H[h].rarity !== 'legendary' || (H[h].gen || 0) <= 1), 'the generation limit still applies');
     if (job === 'rally') {
       P.tab('chain');
-      assert.match(P.$('#tab-chain').textContent, /Joiners: all \d+ heroes, no player limit, up to Gen 1/);
+      assert.match(P.$('#tab-chain').textContent, /Joiners\s*all \d+ heroes, no player limit, up to Gen 1/);
     }
     clean(P, `all joiners, ${job}`);
   }
+}
+
+// ---------- layout: both troop formats, limits, details rows and info icons ----------
+{
+  const P = await openPage('rally.html', sharedStorage());
+  P.tab('mine');
+  P.click('[data-act="addjoiner"]');
+  const alt = (i, part) => P.$(`[data-alt="rally.mine.${i}.${part}"]`);
+  P.set('[data-bind="rally.mine.joiners.0.troops.inf"]', '30K'); P.set('[data-bind="rally.mine.joiners.0.troops.arc"]', '10K');
+  assert.deepStrictEqual(['inf', 'cav', 'arc', 'march'].map(p => alt(0, p).textContent), ['75%', '0%', '25%', '40K'], 'the ratio shows under the counts');
+  P.click('[data-act="swapentry"]');
+  assert.strictEqual(P.S.job().mine.entryMode, 'ratio');
+  assert.deepStrictEqual(['inf', 'cav', 'arc'].map(p => alt(0, p).textContent), ['30K', '0', '10K'], 'the counts show under the ratio');
+  P.set('[data-bind="rally.mine.joiners.0.ratio.cav"]', '25');
+  assert.strictEqual(alt(0, 'march').textContent, '125% total', 'a ratio that is scaled says so');
+  P.set('[data-bind="rally.mine.cap"]', '100K');
+  const over = P.$('[data-over="rally.mine"]');
+  assert.match(over.textContent, /60,00\d troops are over the capacity of 100,000, so they don't march/);
+  assert.ok(!over.closest('details') && over.querySelector('.warnbox'), 'always visible');
+  P.set('[data-bind="rally.mine.cap"]', '');
+  assert.strictEqual(over.textContent, '');
+
+  // More opens one result, stays open when the list is redrawn, and only affects that search.
+  P.S.job().search.step = 25;
+  P.tab('search');
+  P.click('[data-act="search"]');
+  await until(() => P.S.session.lastSearch, 'results');
+  const more = i => P.$(`#search-out [data-more="${i}"]`), button = i => P.$(`#search-out [data-act="morerow"][data-i="${i}"]`);
+  assert.ok(more(0).hidden && button(0).getAttribute('aria-expanded') === 'false');
+  fire(button(1), 'click');
+  assert.ok(!more(1).hidden && more(0).hidden && button(1).getAttribute('aria-expanded') === 'true' && button(1).textContent === 'Less');
+  P.tab('mine'); P.tab('search');
+  assert.ok(!more(1).hidden && more(0).hidden, 'still open');
+  fire(button(1), 'click');
+  assert.ok(more(1).hidden);
+  // Headings, info icons and options are in the same place in every section.
+  for (const t of ['enemy', 'mine', 'sim', 'search', 'chain']) {
+    P.tab(t);
+    const secs = P.$$(`#tab-${t} section.sec`);
+    assert.ok(secs.length, t);
+    for (const s of secs) assert.ok(s.querySelector('.sec-head h2') && s.querySelector('.sec-body'), t);
+    for (const h of P.$$(`#tab-${t} .sec-title .help`)) assert.strictEqual(h.parentNode.querySelector('h2') && h.textContent, 'i', t);
+  }
+  clean(P, 'layout');
 }
 
 // ---------- blocked storage is shown, and the page still works ----------
