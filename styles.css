@@ -53,6 +53,7 @@ a { color: var(--gold); }
 .spacer { flex: 1; }
 .tabs { position: sticky; top: 0; z-index: 10; display: flex; gap: 28px; padding: 0 var(--pad); overflow-x: auto; background: var(--bg); border-bottom: 1px solid var(--line); }
 .tabs button { min-height: 44px; padding: 0; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: none; color: var(--ink2); white-space: nowrap; }
+.tabs button { flex: none; text-align: left; }
 .tabs button:hover { color: var(--ink); }
 .tabs button.on { color: var(--ink); font-weight: 600; border-bottom-color: var(--job); }
 main { padding: 8px var(--pad) 64px; }
@@ -134,6 +135,7 @@ input[type=checkbox]:focus-visible, input[type=radio]:focus-visible { outline: 2
 /* One choice from a few. Rally | Garrison looks the same. */
 .jobs, .segmented { display: inline-flex; border: 1px solid var(--edge); border-radius: var(--r); overflow: hidden; }
 .jobs > *, .segmented > * { position: relative; display: flex; align-items: center; justify-content: center; height: calc(var(--tap) - 2px); padding: 0 14px; border: 0; border-radius: 0; color: var(--ink2); font-size: 14px; text-align: center; text-decoration: none; white-space: nowrap; cursor: pointer; }
+.jobs > * { min-width: 86px; }
 .segmented > * + * { border-left: 1px solid var(--edge); }
 .jobs > a:hover, .segmented > *:hover { color: var(--ink); }
 .jobs > a:focus-visible, .segmented > button:focus-visible { outline-offset: -2px; }
@@ -174,6 +176,7 @@ table.fixed { table-layout: fixed; min-width: 640px; }
 table.fixed.fit { min-width: 0; }
 table.fixed th { height: var(--tap); padding-bottom: 0; vertical-align: middle; }
 table.fixed td { border-bottom: 0; padding-top: 4px; padding-bottom: 4px; }
+table.fixed td > .chk { display: flex; }
 table.fixed td > select, table.fixed td > input:not([type=checkbox]) { width: 100%; }
 .w-type { width: 104px; }
 .w-tier { width: 196px; }
@@ -183,6 +186,20 @@ table.fixed td > select, table.fixed td > input:not([type=checkbox]) { width: 10
 .w-qty { width: 104px; }
 .w-first { width: 200px; }
 .w-x { width: 34px; }
+.w-acts { width: 156px; }
+.acts { display: flex; justify-content: flex-end; gap: 2px; }
+table.rallies { min-width: 780px; }
+/* Wave by wave: the same columns for Rally and Garrison */
+table.waves { table-layout: fixed; min-width: 1100px; }
+table.waves th { white-space: nowrap; }
+.w-wave { width: 104px; }
+.w-army { width: 122px; }
+.w-res { width: 136px; }
+.w-lost { width: 86px; }
+.w-dead { width: 124px; }
+.w-left { width: 150px; }
+.w-chance { width: 104px; }
+.w-next { width: 122px; }
 .skills { display: flex; gap: 6px; }
 .skills select { flex: 1; min-width: 0; }
 
@@ -296,6 +313,16 @@ pre.raw { margin: 0; overflow: auto; font-size: 12px; white-space: pre-wrap; }
 .joblink span { font-size: 15px; font-weight: 400; color: var(--ink2); }
 .joblink:hover { background: var(--surf2); }
 
+@media (min-width: 641px) {
+  /* Room for the longer of the Rally and Garrison names, so tabs stay put when you switch page */
+  .tabs [data-tab="enemy"] { min-width: 108px; }
+  .tabs [data-tab="mine"] { min-width: 82px; }
+  .tabs [data-tab="sim"] { min-width: 60px; }
+  .tabs [data-tab="search"] { min-width: 162px; }
+  .tabs [data-tab="chain"] { min-width: 102px; }
+  [data-job="garrison"] .tabs [data-tab="chain"] { min-width: 158px; }
+}
+
 /* ---------- narrow screens ---------- */
 @media (max-width: 1150px) { /* the joiner table still fits beside its heading */
   table.troops { min-width: 722px; }
@@ -341,5 +368,7 @@ pre.raw { margin: 0; overflow: auto; font-size: 12px; white-space: pre-wrap; }
   table.fit th, table.fit td { padding-right: 6px; }
   /* Keeps the troop type in view while a table scrolls sideways */
   .sec-body > .tablewrap > table.fixed:not(.troops):not(.fit) tr > :first-child { position: sticky; left: 0; z-index: 1; background: var(--bg); }
+  .sec-body > .tablewrap > table.rallies tr.selected > :first-child { background: var(--surf) !important; }
+  table.rallies .w-tier { width: 140px; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

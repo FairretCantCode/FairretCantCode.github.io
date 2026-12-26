@@ -141,7 +141,7 @@ document.addEventListener('input', e => {
     job().casualty.defDeadPct = CASUALTY_PRESETS[v].defDeadPct;
   }
   save();
-  if (el.hasAttribute('data-rename')) { if (path === enemyKey().replace(/side$/, 'name')) $('[data-threat-title]').textContent = v; return; }
+  if (el.hasAttribute('data-rename')) return;
   if (['data-rerender-search', 'data-rerender-sim', 'data-rerender-chain'].some(a => el.hasAttribute(a))) { renderCurrent(); return; }
   if (area === 'chain') scheduleChain();
   if (area === 'casualty' || area === 'calib') refreshCasualties();

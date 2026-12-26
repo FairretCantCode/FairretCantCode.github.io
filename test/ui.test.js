@@ -119,12 +119,18 @@ await wait(20);
   assert.deepStrictEqual(G.S.getPath(k).leaderTroops, { inf: 50000, cav: 30000, arc: 20000 });
   G.click('[data-act="swapentry"]');
   // Incoming rallies, roles and the tier-picker hook.
+  // One rally is one line, without a weight (it has no effect). Include shows only when it's off.
+  assert.ok(!G.$('[data-bind="garrison.threats.0.weight"]') && !G.$('[data-bind="garrison.threats.0.on"]'));
+  G.S.job().threats[0].on = false; G.tab('enemy');
+  assert.ok(G.$('[data-bind="garrison.threats.0.on"]'), 'a rally that searches skip is never hidden');
+  G.S.job().threats[0].on = true;
   G.click('[data-act="addthreat"]');
   assert.strictEqual(G.S.activeThreat().id, 't2');
   G.set('[data-bind="garrison.threats.1.name"]', EVIL);
-  assert.strictEqual(G.$('[data-threat-title]').textContent, EVIL);
+  assert.strictEqual(G.S.job().threats[1].name, EVIL);
   G.set('[data-bind="garrison.threats.1.weight"]', '2');
   for (const [t, n] of [['inf', 10000], ['cav', 10000], ['arc', 60000]]) G.set(`[data-bind="garrison.threats.1.side.leaderTroops.${t}"]`, n);
+  assert.strictEqual(G.$('[data-sum="garrison.threats.1.side"]').textContent, (80000).toLocaleString(), 'the list follows the editor');
   assert.ok(G.S.job().threats.every(t => t.side.role === 'rally'));
   const { tierChanged, sideRoot } = await G.import('ui/side.js');
   tierChanged('garrison.threats.1.side.tiers.inf', 'T9', 'garrison.threats.1.side');

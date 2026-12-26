@@ -18,7 +18,7 @@ import {
 } from '../state.js';
 import {
   $, fmt, esc, sum, tname, numIn, opts, opName, famTable, firstEff, genOk, genTag, withCurrent,
-  help, section, panel, keepOpen, keepFocus, registerActions, toast,
+  help, section, panel, keepOpen, keepFocus, registerActions, toast, trioNames,
 } from './dom.js';
 import { JOB, OTHER_JOB, JOB_NAMES } from '../job.js';
 import { tierPicker, tgSkillToggle, widgetSelect, widgetLine, widgetReportToggle, gearDefault } from '../ui-troops.js';
@@ -220,6 +220,9 @@ export function refreshSide(key) {
   const n = m.n;
   for (const t of TYPES) $(`[data-total="${key}.${t}"]`, el).textContent = fmt(n[t]);
   $(`[data-total="${key}.all"]`, el).textContent = fmt(sum(n));
+  // The list of incoming rallies, if this is one of several.
+  const inList = $(`[data-sum="${key}"]`);
+  if (inList) { inList.textContent = fmt(sum(n)); $(`[data-trio="${key}"]`).textContent = trioNames(s); }
   $(`[data-over="${key}"]`, el).innerHTML = m.rejected > 0 ? warnBox(`${fmt(m.rejected)} troops are over the capacity of ${fmt(m.cap)}, so they don't march.`) : '';
   s.joiners.forEach((j, i) => {
     const c = $(`[data-jcut="${key}.${i}"]`, el); if (!c) return;

@@ -100,6 +100,8 @@ Keep the pages short and lined up: show what's needed now, and keep the rest one
   icon and options go in the left column, and its content goes in the right one, so everything
   starts on the same line. Use `full: true` only for long tables. There are no boxes around
   sections, only a line between them.
+- **Rally and Garrison line up:** the same tab has the same sections, at the same height, on both
+  pages. Rally is the compact one to match. Put anything only Garrison needs on an existing line.
 - **Explanations** go in a `help(topic, text)` info icon, straight after the heading or label they
   explain. Keep them short, and say "average fight", not "expected value".
 - **Sections people rarely need** use `panel(id, title, body)`. Closed, they're one line with a short

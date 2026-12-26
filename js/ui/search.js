@@ -106,10 +106,10 @@ export function renderSearch() {
     const size = S.useActual ? actual.capacity : +S.capacity || sum(n) || 100000;
     const field = (label, control, top = '') => `<dt${top ? ' class="top-align"' : ''}>${label}</dt><dd>${control}</dd>`;
     $('#tab-search').innerHTML = `<div>
-    ${section(garrison ? 'Hold against' : 'Search', `
+    ${section('Search', `
       ${!garrison && target ? `<div class="note warnline">Target: <b>${esc(target.label)}</b> <span class="mono">${typeTroops(target.troops)}</span><span class="spacer"></span><button data-act="cleartarget">Use the full garrison</button></div>` : ''}
-      ${garrison ? goalPicker(J) : ''}
       <div class="actionbar"><button class="primary big" data-act="search" ${running ? 'disabled' : ''}>${garrison ? 'Find a winning garrison' : 'Find a winning rally'}</button>
+        ${garrison ? goalPicker(J) : ''}
         <button data-act="cancelsearch" ${running ? '' : 'hidden'}>Cancel</button>
         <span class="small muted" id="search-info" role="status"></span></div>
       <div class="progress" id="search-prog" ${running ? '' : 'hidden'}><div></div></div>
@@ -160,9 +160,9 @@ function goalPicker(J) {
     single: `<select data-bind="garrison.search.single" data-rerender-search aria-label="Rally to hold against">${opts(J.threats.map(t => [t.id, t.name || 'Unnamed rally']), S.single)}</select>`,
     waves: `<span class="muted">${n ? `${n} wave${n === 1 ? '' : 's'} from "Hold successive rallies"` : 'No waves yet'}</span>`,
   }[S.objective];
-  return `<div class="actionbar" style="margin-bottom:16px">
+  return `<span class="muted">against</span>
       <div class="segmented" role="radiogroup" aria-label="Hold against">${radio('list', 'Any included rally')}${radio('single', 'One rally')}${radio('waves', 'Rallies in a row')}</div>
-      ${chosen || ''}</div>`;
+      ${chosen || ''}`;
 }
 
 function rosterSummary(mode) {

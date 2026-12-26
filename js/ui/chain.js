@@ -67,7 +67,6 @@ export function renderChain() {
   <div>${section(text.title, `
       ${candidate ? `<div class="note warnline"><span>Checking <b>${esc(candidate.label)}</b>, not My garrison. To keep it, press Use on that result.</span><span class="spacer"></span><button data-act="clearcandidate">Check My garrison</button></div>` : ''}
       ${garrison ? '' : warnBox(presetWarning(defender, 'garrison'))}
-      ${garrison && W.length > 1 ? '<p class="small muted">Only add reinforcements you know can arrive in time.</p>' : ''}
       ${W.length ? `<div class="tablewrap"><table>
         <tr><th>#</th><th>Name</th><th>Leaders and joiners</th><th class="num t-inf">Infantry</th><th class="num t-cav">Cavalry</th><th class="num t-arc">Archer</th><th class="num">Garrison reinforcements first</th><th></th></tr>
         ${W.map((w, i) => `<tr>
@@ -79,7 +78,7 @@ export function renderChain() {
           <td class="nowrap">
             <button class="icon" data-act="upwave" data-i="${i}" title="Move up" aria-label="Move wave ${i + 1} up" ${i ? '' : 'disabled'}>↑</button>
             ${garrison
-    ? `<button data-act="wavetothreat" data-i="${i}" title="Copy this wave into a new incoming rally">Edit a copy</button>
+    ? `<button data-act="wavetothreat" data-i="${i}" title="Copy this wave into a new incoming rally to edit it. The wave itself doesn't change.">Edit</button>
             <button data-act="updwave" data-i="${i}" title="Replace this wave with ${esc(threat.name)}">Update</button>`
     : `<button data-act="loadwave" data-i="${i}" title="Open this wave's setup in My rally to edit it">Edit</button>
             <button data-act="updwave" data-i="${i}" title="Replace this wave with My rally as it is now">Update</button>`}
@@ -89,10 +88,11 @@ export function renderChain() {
       </table></div>` : `<p class="empty">${text.empty}</p>`}
       <div class="row">
         ${garrison
-    ? `<label>Rally <select data-bind="garrison.active" data-rerender-chain>${opts(state.garrison.threats.map(t => [t.id, t.name || 'Unnamed rally']), threat.id)}</select></label>
-        <button class="primary" data-act="addwave">+ Wave</button>`
+    ? `<button class="primary" data-act="addwave">+ Add rally</button>
+        <select data-bind="garrison.active" data-rerender-chain aria-label="Rally to add">${opts(state.garrison.threats.map(t => [t.id, t.name || 'Unnamed rally']), threat.id)}</select>`
     : '<button class="primary" data-act="addwave">+ Add My rally</button>'}
         ${W.length ? `<button class="danger" data-act="clearchain">Clear all</button>` : ''}
+        ${garrison && W.length > 1 ? '<span class="small muted">Only add reinforcements you know can arrive in time.</span>' : ''}
       </div>`, { full: W.length > 0, info: help('rallies in order', text.intro), tools: `<span>${text.start}: <span class="mono">${fmt(sum(startD))} troops</span></span>` })}
     <div id="chain-out"></div>
     ${garrison ? holdSearchCard() : chainOptCard()}
@@ -154,11 +154,11 @@ function holdResults(c, mc) {
   return [`
     <div class="verdict ${verdict[0]}">${esc(verdict[1])} <small>Average fights</small></div>
     ${oddsBar([['Chance to hold every wave', mc.holdAll, 'c-good'], ['Chance a draw ends it', mc.drawByWave[last], 'c-draw'], ['Chance it falls', mc.winByWave[last], 'c-bad'], rest(mc.holdAll + mc.drawByWave[last] + mc.winByWave[last], 'No result')])}
-    <dl class="form">
-      <dt>Average waves held</dt><dd class="mono">${fmt(mc.avgWavesHeld, 2)} of ${h.total}</dd>
-      <dt title="Counts as 0 if it falls">Average troops left</dt><dd class="mono">${fmt(mc.avgHoldLeft)}</dd>
-    </dl>`, `<div class="tablewrap"><table>
-      <tr><th>Wave</th><th>Rally</th><th>Garrison before</th><th>Result</th><th class="num">You lose</th><th class="num">They lose</th><th class="num">Garrison left</th><th class="num">Chance all held so far</th></tr>
+    <div class="tablewrap"><table class="fixed fit">
+      <tr><th class="w-type"></th><th class="num">Casualties</th><th class="num">Average waves held</th><th class="num" title="Counts as 0 if it falls">Average troops left</th></tr>
+      <tr><td>You</td><td class="num">${fmt(c.lostD)}</td><td class="num">${fmt(mc.avgWavesHeld, 2)} of ${h.total}</td><td class="num">${fmt(mc.avgHoldLeft)}</td></tr>
+    </table></div>`, `<div class="tablewrap"><table class="waves">
+      <tr><th class="w-wave">Wave</th><th class="w-army">Rally</th><th class="w-army">Garrison before</th><th class="w-res">Result</th><th class="num w-lost">You lose</th><th class="num w-lost">They lose</th><th class="num w-left">Garrison left</th><th class="num" title="Chance that every wave up to this one is held">Chance held so far</th></tr>
       ${c.waves.map((w, k) => {
     const after = !!h.fail && k > h.fail.index;
     const result = after ? '<span class="badge">not counted: it already fell</span>' : w.skipped ? `<span class="badge">${esc(w.reason)}</span>`
@@ -199,8 +199,8 @@ function breakResults(c, mc) {
       <tr><th class="w-type"></th><th class="num">Casualties</th><th class="num">Dead</th><th class="num">Left</th></tr>
       <tr><td>You</td><td class="num">${fmt(c.lostA)}</td><td class="num">${fmt(deadA)}</td><td class="num">${fmt(c.waves.reduce((x, w) => x + (w.r ? sum(w.r.remaining[0]) : sum(w.sent)), 0))}</td></tr>
       <tr><td>Garrison</td><td class="num">${fmt(c.lostD)}</td><td class="num">${fmt(deadD)}</td><td class="num">${fmt(left)}</td></tr>
-    </table></div>`, `<div class="tablewrap"><table>
-      <tr><th>Wave</th><th>You sent</th><th>Garrison before</th><th>Result</th><th class="num">You lose</th><th class="num">They lose</th><th class="num">Dead, you / them</th><th class="num">Garrison left</th><th class="num">Chance broken by now</th><th></th></tr>
+    </table></div>`, `<div class="tablewrap"><table class="waves">
+      <tr><th class="w-wave">Wave</th><th class="w-army">You sent</th><th class="w-army">Garrison before</th><th class="w-res">Result</th><th class="num w-lost">You lose</th><th class="num w-lost">They lose</th><th class="num w-dead">Dead, you / them</th><th class="num w-left">Garrison left</th><th class="num w-chance" title="Chance the garrison is broken by this wave">Broken by now</th><th class="w-next"></th></tr>
       ${c.waves.map((w, k) => waveRow(w, k, {
     mine: 0, foe: 1,
     result: w.skipped ? `<span class="badge">${esc(w.reason)}</span>` : w.r.winner === 'attacker' ? '<span class="badge ok">breaks it</span>' : w.r.winner === 'defender' ? '<span class="badge bad">rally wiped</span>' : `<span class="badge warn">${w.r.winner === 'draw' ? 'draw' : 'no result'}</span>`,
