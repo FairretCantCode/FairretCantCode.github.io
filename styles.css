@@ -182,6 +182,8 @@ table.fixed td > select, table.fixed td > input:not([type=checkbox]) { width: 10
 .w-tier { width: 196px; }
 .w-hero { width: 300px; }
 .w-n { width: 28px; }
+.w-lvl { width: 104px; }
+.w-boost { width: 176px; }
 .w-skill { width: 68px; }
 .w-qty { width: 104px; }
 .w-first { width: 200px; }

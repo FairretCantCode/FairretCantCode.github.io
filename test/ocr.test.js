@@ -480,19 +480,19 @@ await test('the list of cells to check is in the in-game order', () => {
   assert.deepEqual(labels, ['Infantry Defense', 'Infantry Lethality', 'Cavalry troop count', 'Archer TrueGold badge', 'Archer hero', 'Archer widget level']);
 });
 const side = () => ({
-  role: 'garrison', widgetInReport: true, custom: { keep: 1 }, statMode: 'build', leaderPreset: 'offense',
+  role: 'garrison', widgetNotInReport: true, custom: { keep: 1 }, statMode: 'build', leaderPreset: 'offense',
   stats: { inf: { atk: 1, def: 2, let: 3, hp: 4 }, cav: { atk: 5, def: 6, let: 7, hp: 8 }, arc: {} },
   leaderTroops: { inf: 1, cav: 2, arc: 3 }, tiers: { inf: 'T10', cav: 'T10', arc: 'T9' },
   leaderTiers: { inf: 'T9', cav: 'T11' }, joiners: [{ tiers: { inf: 'T8', arc: 'T7' } }, {}],
   leaders: { inf: { hero: 'Amadeus', lv: [1, 2, 3], widget: 9, note: 'mine' }, cav: { hero: 'Jabel', lv: [4, 4, 4], widget: 6 } },
 });
 const okLevel = ({ level, tg }) => ({ ok: true, id: `L${level}${tg ? `-TG${tg}` : ''}`, approx: true, conf: 'approx', note: '' });
-await test('applying never overwrites with blanks and leaves role, widgetInReport and other fields alone', () => {
+await test('applying never overwrites with blanks and leaves role, widgetNotInReport and other fields alone', () => {
   const s = side();
   const r = applyPatch(s, { stats: { inf: { atk: 570.6, let: null, def: NaN } }, troops: { inf: 100, cav: null }, heroes: { inf: { hero: 'Helga' } } }, { heroes: HERO_DB });
   assert.deepEqual(s.stats.inf, { atk: 570.6, def: 2, let: 3, hp: 4 });
   assert.deepEqual(s.leaderTroops, { inf: 100, cav: 2, arc: 3 });
-  assert.deepEqual([s.role, s.widgetInReport, s.custom.keep, s.leaders.inf.note], ['garrison', true, 1, 'mine']);
+  assert.deepEqual([s.role, s.widgetNotInReport, s.custom.keep, s.leaders.inf.note], ['garrison', true, 1, 'mine']);
   assert.deepEqual(s.leaders.inf.lv, [1, 2, 3]);
   assert.equal(s.leaders.inf.widget, 9); // unknown is never turned into 0...
   assert.ok(r.skipped.some(x => /widget level is unknown/.test(x)) && r.skipped.some(x => /skill levels are unknown/.test(x))); // ...but is reported

@@ -8,6 +8,8 @@ import {
   HERO_STATS, WIDGETS, MAX_WIDGET, WIDGET_STEPS, widgetLevel, widgetPct, widgetStats,
 } from './heroes-data.js';
 
+import { PETS, WIDGET_STAT, activeWidgets, widgetsAdded } from './pets.js';
+
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const options = (list, cur) => list.map(([v, l]) => `<option value="${esc(v)}" ${String(v) === String(cur) ? 'selected' : ''}>${esc(l)}</option>`).join('');
 const pct = v => `${+(v * 100).toFixed(2)}%`;
@@ -19,6 +21,7 @@ export function migrateSide(side, role) {
   side.leaders ??= {};
   side.heroOver ??= {};
   side.tgSkills ??= true;
+  delete side.widgetInReport; // replaced: report totals now include widget skills by default
   for (const t of TYPES) {
     const L = (side.leaders[t] ??= { hero: '', lv: [5, 5, 5] });
     if (L.widget == null) {
@@ -89,7 +92,6 @@ export function widgetSelect(key, t, side, hero) {
   const levels = Array.from({ length: MAX_WIDGET + 1 }, (_, i) => [i, i || 'None']);
   return `<select data-bind="${key}.leaders.${t}.widget" data-num data-rerender="${key}" aria-label="${TYPE_NAMES[t]} widget level" ${off ? 'disabled title="The preset already includes widgets"' : ''}>${options(levels, widgetLevel(L.widget))}</select>`;
 }
-const WIDGET_STAT = { 101: 'let', 102: 'atk', 112: 'def', 113: 'hp' };
 const widgetOp = w => w.ops[0][0];
 const roleName = r => r === 'rally' ? 'when leading a rally' : 'when defending';
 export function widgetLine(t, side, hero) {
@@ -99,22 +101,16 @@ export function widgetLine(t, side, hero) {
   const skill = v ? `+${v}% ${STAT_NAMES[WIDGET_STAT[widgetOp(w)]]}` : 'no Expedition skill until level 2';
   let off = '';
   if (w.role !== side.role) off = 'inactive here';
-  else if (side.widgetInReport && side.statMode !== 'build') off = 'already in the report';
+  else if (!widgetsAdded(side)) off = 'already in the report';
   return `${esc(w.gear)} · ${esc(w.name)} (only ${roleName(w.role)}): ${skill}${off ? ` <span class="badge">${off}</span>` : ''}`;
 }
-// True when a widget skill is active for this side and its stats are report totals, which is when
-// it might be counted twice.
-export function widgetMayDoubleCount(side) {
-  return side.statMode !== 'build' && side.leaderPreset === 'none'
-    && TYPES.some(t => { const L = side.leaders[t], w = WIDGETS[L.hero]; return w && w.role === side.role && widgetPct(L.widget) > 0; });
-}
-// help: the page's info icon helper (this file can't import it without a cycle).
+// Shown when a widget skill is active and the stats are report totals, because it's then either
+// in the totals or added on top. help: the page's info icon helper (importing it is a cycle).
 export function widgetReportToggle(key, side, help = () => '') {
-  const matters = widgetMayDoubleCount(side);
-  if (!matters && !side.widgetInReport) return ''; // it can't change anything
-  const warn = !matters ? '' : `<span>${side.widgetInReport ? 'Widget skills are left out, so this side may be too weak.' : 'Widget skills may be counted twice.'}</span>`;
-  return `<div class="note warnline${matters ? ' warnbox' : ''}" role="note">${warn}<label class="chk"><input type="checkbox" data-bind="${key}.widgetInReport" data-rerender="${key}" ${side.widgetInReport ? 'checked' : ''}> My report already includes them</label>
-    ${help('widget skills in reports', 'Unconfirmed: sources disagree on whether report totals already include active widget skills. Tick this if yours do, so they aren\'t counted twice.\n\nIf you\'re not sure, try it both ways. If the winner changes, it\'s too close to call. This has no effect with Account only.')}</div>`;
+  if (side.statMode === 'build' || !activeWidgets(side).length) return ''; // it can't change anything
+  const added = widgetsAdded(side);
+  return `<div class="note warnline${added ? ' warnbox' : ''}" role="note"><span>${added ? 'Widget skills are added on top of your report totals.' : 'Report totals already include widget skills, so they aren\'t added again.'}</span><label class="chk"><input type="checkbox" data-bind="${key}.widgetNotInReport" data-rerender="${key}" ${added ? 'checked' : ''}> Mine don't, add them</label>
+    ${help('widget skills in reports', 'A report includes a widget skill only if it was working in that battle. Tick this if the report is from the other job (a rally report used for a garrison, or the reverse), from before the widget\'s current level, or if you typed totals without it.')}</div>`;
 }
 // Lethality / Health % the gear boxes fall back to (same rule as heroContribution).
 export function gearDefault(side, t, hero) {
@@ -134,6 +130,11 @@ export function tgSkillTable() {
   return `<table class="small"><tr><th>Troop</th><th>Skill</th>${TG_SKILL_STEPS.map(s => `<th>TG${s}+ (${TG_SKILL_CONF[s]})</th>`).join('')}</tr>
     ${TYPES.map(t => `<tr><td class="t-${t}">${TYPE_NAMES[t]}</td><td>${tgSkillName(t)}</td>${TG_SKILL_STEPS.map(s => { const k = tgSkill(t, s); return `<td>${[desc(k.out), desc(k.in)].filter(Boolean).join('<br>')}</td>`; }).join('')}</tr>`).join('')}</table>
     <p class="small muted">TG8 also adds 4 percentage points of infantry Defense and archer Attack (an assumption). These skills come on top of cavalry bypass (20%) and archer volley (10%).</p>`;
+}
+const PET_EFFECT = { own: p => `Your ${STAT_NAMES[p.stat]} up`, enemy: p => `Enemy ${STAT_NAMES[p.stat]} down`, march: () => 'Squad capacity up', rallyCap: () => 'Rally capacity up' };
+export function petTable() {
+  return `<table class="small"><tr><th>Pet</th><th class="num">Gen</th><th>Skill</th><th>Effect</th><th>By skill level</th></tr>
+    ${Object.values(PETS).map(p => `<tr><td>${esc(p.name)}</td><td class="num">${p.gen}</td><td>${esc(p.skill)}</td><td>${PET_EFFECT[p.kind](p)}</td><td class="mono">${p.values.map(v => (p.stat ? `${v}%` : `${v / 1000}K`)).join(' / ')}</td></tr>`).join('')}</table>`;
 }
 export function widgetTable() {
   return `<table class="small"><tr><th>Hero</th><th>Widget</th><th>Expedition skill</th><th>Only</th><th>Stat (op)</th><th class="num">Lethality / Health % at Lv ${MAX_WIDGET}</th></tr>

@@ -1,7 +1,7 @@
 // Database tab: formula, tiers, op codes, heroes, gear and charms. Moved from app.js with few
 // changes: renderDb, loadKingshotPro, addHero.
 import { TYPES, TYPE_NAMES, OPS, OP_CODES, LEADER_PRESETS } from '../db.js';
-import { tierTable, tgSkillTable, widgetTable } from '../ui-troops.js';
+import { tierTable, tgSkillTable, widgetTable, petTable } from '../ui-troops.js';
 import { state, heroes, setHero, deleteHero } from '../state.js';
 import { $, fmt, esc, opts, opName, help, panel, registerActions, toast } from './dom.js';
 import { view } from './view.js';
@@ -41,6 +41,7 @@ export function renderDb() {
       ${tierTable()}`)}
     ${panel('db.tg', 'TrueGold skills', `<div class="tablewrap">${tgSkillTable()}</div>`)}
     ${panel('db.widgets', 'Widgets', `<div class="tablewrap">${widgetTable()}</div>`)}
+    ${panel('db.pets', 'Pets', `<p class="small muted">Combat skills only. From <a href="https://kingshotguide.org/data-center/kingshot-pets-database" target="_blank" rel="noopener">kingshotguide.org</a>, a fan site.</p><div class="tablewrap">${petTable()}</div>`)}
     ${panel('db.gear', 'Governor gear', `<p class="small muted">Total % for each piece. From KingshotPro.</p><div class="tablewrap" style="max-height:320px;overflow:auto"><table><tr><th>Tier</th><th class="num">★</th><th class="num">Attack</th><th class="num">Defense</th></tr>
         ${(kp.gear || []).map(g => `<tr><td>${esc(g.tier)}</td><td class="num">${g.stars}</td><td class="num">${esc(g.bonuses?.attack)}</td><td class="num">${esc(g.bonuses?.defense)}</td></tr>`).join('') || '<tr><td class="muted">loading…</td></tr>'}</table></div>`)}
     ${panel('db.charm', 'Governor charms', `<p class="small muted">Lethality and Health %. From KingshotPro.</p><div class="tablewrap" style="max-height:320px;overflow:auto"><table><tr><th class="num">Level</th><th class="num">+%</th><th class="num">Total %</th></tr>
@@ -56,6 +57,7 @@ army_factor   = √(N_squad_attacker × armyMin)        armyMin = min(total_atta
 att_per_troop = base_atk × (1+atk%) × 10 × (1+let%) / 100
 def_per_troop = 10 × (1+def%) × base_hp × (1+hp%) / 100
 type_bonus    = 1.10 when Inf→Cav, Cav→Arc, Arc→Inf (damage only)
+boosted stat% = (stat% × (1+x) + x − y) / (1+y)      x = own widgets + territory + pets + buffs, y = enemy debuffs
 SkillMod      = (DamageUp × OppDefenseDown) / (OppDamageDown × DefenseUp)
                 each family = ∏ over op codes (1 + Σ same-op values / 100)
 fatigue       = 1 − round × 0.0001   (speculative, toggle in header)

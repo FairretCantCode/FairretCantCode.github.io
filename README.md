@@ -406,22 +406,44 @@ Each legendary leader has a **Widget level** (0 = not owned, up to 10).
 | Defense (112) | | Eric, Vivian, Triton |
 | Health (113) | | Hilde, Jaeger, Alcar |
 
-- The role comes from `side.role` (`'rally'` or `'garrison'`). A skill with a `role` is skipped when
-  it doesn't match, or when the side has no role.
+- The role comes from `side.role` (`'rally'` or `'garrison'`). A widget does nothing when its role
+  doesn't match, or when the side has no role.
+- The skill raises the stat itself, together with territory, pets and buffs (see the next section).
 - **Values, stats and roles: confirmed** (three sites agree on all 19 heroes). **Levels where the
   skill improves: probable** (kingshotmastery.com and Absy). **Op codes: probable** (Absy's code; the
   kingshotsim presets only add up with +15 on these ops for their six heroes).
 - **Lethality/Health stat:** only level 10 is published. Lower levels are **derived** (maximum ×
   level / 10, as in Absy's code). They only apply in account-only mode, and typed numbers win.
-- **Report totals may already include an active widget skill.** Absy's report importer divides it
-  out of the totals, but kingshotsim says hero skills never show in reports. By default the app
-  counts the skill in both modes. If your totals include it, tick "My report already includes
-  the widget skill" so it isn't counted twice (`side.widgetInReport`). **This is unconfirmed.** The
-  box and a warning show whenever it could change a side's result.
+- **Report totals already include an active widget skill**, so it's only added with Account only.
+  The guide below shows this in its reports, and Absy's importer agrees. If a side's totals don't
+  include it (a report from the other job, or an older widget level), tick "Mine don't, add them"
+  (`side.widgetNotInReport`). The note shows whenever an active widget meets report totals. Saves
+  from before this change drop the old, opposite setting (`widgetInReport`).
 - Kingshotsim presets already include widgets, so levels are ignored with one. Epic and rare leaders
   and joiners never use widgets.
 - **Older saves** start at level 0. Account-only saves always used the level-10 stats, so those are
   kept as typed overrides and results don't change. Clear them to follow the widget level.
+
+## Pets, buffs and debuffs
+`js/pets.js` has the data and `boosts()`, which adds up everything that raises a stat in a fight.
+The formula is from the community guide "How Much Power Do You Really Have?" (r/KingShot, based on
+Whiteout Survival research). `test/pets.test.js` checks its worked examples.
+
+    C = (A × (1 + x) + x − y) / (1 + y)      the same as  1 + C = (1 + A)(1 + x) / (1 + y)
+
+- **x** adds up the side's own boosts to a stat: active widget, territory (10%), pets and typed buffs.
+- **y** adds up the enemy's debuffs. Damage is attack ÷ defense, so `perTroopStats` counts a debuff
+  as the same factor on the side that uses it. "Per troop" numbers therefore include it.
+- **Pet levels** also give Attack and Defense. The guide counts those as basic bonuses, so report
+  totals and the Bonus Overview already include them and the app doesn't ask for them.
+- **Pet skills** are Off by default. With Report totals, a visible note says to turn off any that
+  were active in that battle. The same goes for the territory box.
+- **Great Moose** raises a rally's Capacity, if one is set. **Mighty Bison** raises the leader's
+  march limit in searches, if one is set in the player details.
+- **Pet generation** only filters the list. A pet that's on stays listed and keeps counting.
+- **Sources:** skill values and generations are from kingshotguide.org, a single fan site (the top
+  Moose and Grizzly Bear values also match kingshot.net). KingshotPro has pet levels but no skills.
+- **Assumption:** only the leader's pets count. The guide's author says so about gem buffs.
 
 ## Stats, hero gear and army count
 - **Troop stats** (per side): either *Report totals*, where hero stats and gear are already
@@ -614,8 +636,9 @@ shows the full number. Invalid entries get a red outline and aren't saved.
 ## Known gaps / assumptions
 - **TrueGold:** no stats for T12, no second source for TG6–8 stats or the TG5 infantry and archer
   chances, and nothing official for any TG number. See "TrueGold troops" for the assumptions.
-- **Widgets:** no published stats below level 10. Gen 7+ heroes aren't in the hero list. Whether
-  reports include active widget skills is unresolved.
+- **Widgets:** no published stats below level 10. Gen 7+ heroes aren't in the hero list.
+- **Presets with Report totals:** kingshotsim's preset totals include widgets, and so may the report.
+  Picking the heroes one by one avoids counting them twice.
 - kingslop also models infantry taking less damage from cavalry ("Bands of Steel", +10% defense).
   kingshotsim says there's no defensive type bonus, so it isn't modelled.
 - Absy blends mixed tiers with a geometric mean and uses the most common TG for skills. This app

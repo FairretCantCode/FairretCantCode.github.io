@@ -89,7 +89,7 @@ assert.ok((await chain([tmpl('First', 'offense')])).length);
   const d = { rally: defaultJob('rally'), garrison: defaultJob('garrison') };
   for (const s of [d.rally.mine, d.rally.enemy, d.garrison.mine, d.garrison.threats[0].side]) {
     assert.ok(Object.values(s.leaders).every(l => l.widget === 0));
-    assert.deepStrictEqual([s.tgSkills, s.widgetInReport], [true, false]);
+    assert.deepStrictEqual([s.tgSkills, s.widgetNotInReport], [true, false]);
   }
   const old = JSON.parse(JSON.stringify({ target: d.rally.enemy, attacker: d.rally.mine, chain: { waves: [{ side: { leaderTroops: {} } }] } }));
   for (const s of [old.target, old.attacker]) for (const l of Object.values(s.leaders)) delete l.widget;

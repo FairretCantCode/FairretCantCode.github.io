@@ -5,9 +5,10 @@
 import {
   TYPES, tierStats, canonTier, tierRank, tgSkill, tgStatBonus, BASE_LET, BASE_DEF, COUNTERS, TYPE_BONUS, TARGET_ORDER,
   CAV_BYPASS_CHANCE, ARC_VOLLEY_CHANCE, FATIGUE_PER_ROUND, OPS, FAMILIES,
-  MAX_SKILL_LEVEL, MAX_COUNTED_JOINERS, TERRITORY_BONUS, LEADER_PRESETS,
+  MAX_SKILL_LEVEL, MAX_COUNTED_JOINERS, LEADER_PRESETS,
 } from './db.js';
-import { HERO_STATS, WIDGETS, getHero, widgetStats, widgetStep } from './heroes-data.js';
+import { HERO_STATS, getHero, widgetStats } from './heroes-data.js';
+import { boosts, capacityOf } from './pets.js';
 
 // ---------- per-troop stats ----------
 export function attPerTroop(baseAtk, atkPct, letPct) {
@@ -17,8 +18,8 @@ export function defPerTroop(baseHp, defPct, hpPct) {
   return BASE_DEF * (1 + defPct / 100) * baseHp * (1 + hpPct / 100) / 100;
 }
 
-// Territory garrison: B = A × (1 + S) + S on Attack and Defense.
-export function territory(pct, S = TERRITORY_BONUS) {
+// A stat bonus of pct % with boosts adding up to S %: B = A × (1 + S) + S (see pets.js).
+export function boosted(pct, S) {
   return pct * (1 + S / 100) + S;
 }
 
@@ -104,13 +105,18 @@ export function tierMix(side) {
 // troop-weighted average of each tier's per-troop values (assumption: losses come off every tier
 // proportionally, so the mix and these averages stay constant through the fight).
 // `mix` only matters as proportions; types with no troops use the side's default tier.
+// Boosts (widgets, territory, pets, buffs) raise the stats. A debuff on the enemy divides their
+// stat by (1 + y). Damage is attack / defense, so it's counted here as the same factor on this
+// side: less enemy Defense or Health = more attack, less enemy Attack or Lethality = more defense.
 export function perTroopStats(side, mix = tierMix(side)) {
   const out = {};
   const eff = effectiveStats(side);
+  const { own, enemy } = boosts(side);
+  const weaker = (a, b) => (1 + enemy[a] / 100) * (1 + enemy[b] / 100);
+  const attUp = weaker('def', 'hp'), defUp = weaker('atk', 'let');
   for (const t of TYPES) {
-    const s = eff[t];
-    let atk = s.atk, def = s.def;
-    if (side.territory) { atk = territory(atk); def = territory(def); }
+    const s = {};
+    for (const k in own) s[k] = boosted(eff[t][k], own[k]);
     const merged = {};
     for (const [id, c] of Object.entries(mix?.[t] || {})) {
       const tier = canonTier(id);   // saved mixes may still use old ids
@@ -127,7 +133,7 @@ export function perTroopStats(side, mix = tierMix(side)) {
       const base = row[t];
       const tgOn = side.tgSkills !== false;
       const plus = tgOn ? tgStatBonus(t, row.tg) : { atk: 0, def: 0 };
-      const a = attPerTroop(base.atk, atk + plus.atk, s.let), d = defPerTroop(base.hp, def + plus.def, s.hp);
+      const a = attPerTroop(base.atk, s.atk + plus.atk, s.let) * attUp, d = defPerTroop(base.hp, s.def + plus.def, s.hp) * defUp;
       att += a * c / tot;
       dfn += d * c / tot;
       tiers.push({ tier, att: a, def: d, frac: c / tot, tg: tgOn ? tgSkill(t, row.tg) : null });
@@ -163,9 +169,8 @@ function addSkill(sk, level, fixed, chance, tag, role) {
 
 // Turns a side into { fixed: {opKey: sum}, chance: [{p, ops:[[opKey,v]]}] }.
 // opKey is "102" (all squads) or "102@arc" (archers only).
-// Leaders: legendary = all 3 expedition skills + the widget skill, epic = first skill only.
-// Widget skills count in both stat modes (side.widgetInReport = true leaves them out in report
-// mode, for reports whose totals already include them). Presets already include widgets.
+// Leaders: legendary = all 3 expedition skills, epic = first skill only. Widget skills raise the
+// stats instead (boosts() in pets.js), except in presets, whose totals already include them.
 // Joiners: top 4 by first-skill level; duplicate chance skills only roll once.
 export function buildSkills(side, heroes) {
   const fixed = {};
@@ -182,8 +187,6 @@ export function buildSkills(side, heroes) {
     if (!h) continue;
     const n = h.rarity === 'legendary' ? h.skills.length : 1;
     for (let k = 0; k < n; k++) addSkill(h.skills[k], +(L.lv?.[k] ?? MAX_SKILL_LEVEL), fixed, chance, `${L.hero} ${k + 1}`, side.role);
-    const skipWidget = side.widgetInReport && side.statMode !== 'build';
-    if (h.rarity === 'legendary' && !skipWidget) addSkill(WIDGETS[L.hero], widgetStep(L.widget), fixed, chance, `${L.hero} widget`, side.role);
   }
 
   const seenChance = new Set();
@@ -242,7 +245,7 @@ const total = n => n.inf + n.cav + n.arc;
 // rally / garrison capacity (side.cap) is full; later marches are cut off (partially for the
 // joiner that hits the cap). Returns totals and the per-row accepted counts.
 export function marchTroops(side) {
-  const cap = +side.cap > 0 ? +side.cap : Infinity;
+  const cap = capacityOf(side);
   const rows = [{ ...side.leaderTroops }, ...(side.joiners || []).map(j => ({ ...j.troops }))];
   const n = { inf: 0, cav: 0, arc: 0 };
   let room = cap, offered = 0;

@@ -82,7 +82,7 @@ function buildScenario(mode, H) {
 const warn = list => list.map(([name, side, role]) => [name, presetWarning(side, role)]).filter(([, w]) => w).map(([name, w]) => `${name}: ${w}`);
 
 // Everything a result depends on, to tell whether the inputs have changed since a search.
-const IGNORED = new Set(['showAvail', 'entryMode', 'name', 'player']);
+const IGNORED = new Set(['showAvail', 'petGen', 'entryMode', 'name', 'player']);
 function inputSignature(mode) {
   const J = job(), kind = mode === 'garrison' ? J.search.objective : 'rally';
   const foes = kind === 'rally' ? [J.enemy, session.target?.troops] : kind === 'waves' ? J.chain.waves

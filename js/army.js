@@ -5,6 +5,7 @@
 // Missing values fall back to what the row currently sends, so an empty block means
 // "exactly these troops" (the old behaviour).
 import { TYPES, canonTier } from './db.js';
+import { capacityOf, petValue } from './pets.js';
 
 const n0 = v => (v === '' || v == null || isNaN(+v)) ? null : Math.max(0, +v);
 const sum = t => t.inf + t.cav + t.arc;
@@ -22,10 +23,13 @@ export function rowAvail(troops = {}, avail = {}) {
   return { max, march: Math.min(cap, sum(max)) };
 }
 
-// Rows of a side in join order: leader first, then joiners.
+// Rows of a side in join order: leader first, then joiners. Mighty Bison raises the leader's
+// march limit, if one is set. Without one, they send exactly the troops entered.
 export function sideRows(side) {
+  const march = n0(side.leaderAvail?.march);
+  const avail = march == null ? side.leaderAvail : { ...side.leaderAvail, march: march + petValue(side, 'bison') };
   return [
-    { label: 'Leader', troops: side.leaderTroops, ...rowAvail(side.leaderTroops, side.leaderAvail) },
+    { label: 'Leader', troops: side.leaderTroops, ...rowAvail(side.leaderTroops, avail) },
     ...(side.joiners || []).map((j, i) => ({ label: j.player || `Joiner ${i + 1}`, troops: j.troops, ...rowAvail(j.troops, j.avail) })),
   ];
 }
@@ -36,7 +40,7 @@ export function armyLimits(side) {
   const limits = { inf: 0, cav: 0, arc: 0 };
   for (const r of rows) for (const t of TYPES) limits[t] += Math.min(r.max[t], r.march);
   const marchTotal = rows.reduce((a, r) => a + r.march, 0);
-  const cap = +side.cap > 0 ? +side.cap : Infinity;
+  const cap = capacityOf(side);
   return { rows, limits, capacity: Math.min(cap, marchTotal, sum(limits)), cap };
 }
 

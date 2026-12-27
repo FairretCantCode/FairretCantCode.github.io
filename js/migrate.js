@@ -32,7 +32,11 @@ export const newSide = (name, troops, pct, role) => ({
   leaderPreset: 'none',
   leaders: { inf: newLeader(''), cav: newLeader(''), arc: newLeader('') },
   tgSkills: true,
-  widgetInReport: false,
+  widgetNotInReport: false,
+  petGen: 0, // newest pet generation to list, 0 = all
+  pets: {}, // skill level of each active pet (pets.js)
+  buffs: {}, // extra % on this side's own stats: { atk, def, let, hp }
+  debuffs: {}, // % taken off the enemy's stats
   leaderOps: {},
   statMode: 'report',
   heroOver: {},
@@ -112,6 +116,8 @@ export function normalizeSide(s, d, role) {
     s.leaders[t].lv ??= [5, 5, 5];
   }
   s.statMode ??= 'report'; s.heroOver ??= {}; s.heroGear ??= { inf: {}, cav: {}, arc: {} };
+  for (const k of ['pets', 'buffs', 'debuffs']) if (!isObj(s[k])) s[k] = {};
+  s.petGen = +s.petGen || 0;
   s.passives ??= { helga: 0, amadeus: 0 }; s.cap ??= '';
   s.leaderTroops ??= { inf: 0, cav: 0, arc: 0 };
   s.joiners = Array.isArray(s.joiners) ? s.joiners.filter(isObj) : [];

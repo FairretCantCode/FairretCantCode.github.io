@@ -112,7 +112,7 @@ export function issues(draft) {
 const finite = (v) => typeof v === 'number' && Number.isFinite(v);
 
 // Applies a patch to a side, in place. Missing or invalid values never overwrite anything, and
-// side.role, side.widgetInReport and unknown fields are left alone.
+// side.role, side.widgetNotInReport and unknown fields are left alone.
 // resolveLevel({level, tg}) -> {ok: true, id, ...} | {ok: false, reason} (from db.js after the merge).
 // -> { applied: [text], skipped: [text] }
 export function applyPatch(side, patch, { heroes = {}, resolveLevel = null } = {}) {

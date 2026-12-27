@@ -1,7 +1,8 @@
 import assert from 'node:assert';
 import { HERO_DB, HERO_STATS, WIDGETS, MAX_WIDGET, widgetPct, widgetStats } from '../js/heroes-data.js';
 import { LEADER_PRESETS, OPS } from '../js/db.js';
-import { buildSkills, expectedOps, effectiveStats } from '../js/engine.js';
+import { buildSkills, expectedOps, effectiveStats, perTroopStats } from '../js/engine.js';
+import { boosts, activeWidgets } from '../js/pets.js';
 import { prepareChain } from '../js/chain.js';
 import { migrateSide, gearDefault, widgetSelect, widgetLine, widgetTable } from '../js/ui-troops.js';
 
@@ -12,6 +13,8 @@ const side = (leaders, extra = {}) => ({
   leaderPreset: 'none', leaderOps: {}, leaders, joiners: [], leaderTroops: { inf: 1, cav: 1, arc: 1 }, ...extra,
 });
 const ops = s => expectedOps(buildSkills(s, HERO_DB));
+const STAT = { 101: 'let', 102: 'atk', 112: 'def', 113: 'hp' };
+const own = s => Object.fromEntries(Object.entries(boosts(s).own).filter(([, v]) => v));
 
 // Every legendary hero has exactly one widget, with a known op and role
 const legendary = Object.keys(HERO_DB).filter(h => HERO_DB[h].rarity === 'legendary').sort();
@@ -25,13 +28,13 @@ assert.strictEqual(MAX_WIDGET, 10);
 // Role gating in both directions, for every hero and level. No role = never on.
 for (const h of legendary) for (let lvl = 0; lvl <= 10; lvl++) {
   const w = WIDGETS[h], t = HERO_DB[h].cls;
-  const right = widgetPct(lvl) ? { [w.ops[0][0]]: widgetPct(lvl) } : {};
-  for (const statMode of ['report', 'build']) for (const role of ['rally', 'garrison', undefined]) {
-    assert.deepStrictEqual(ops(side({ [t]: L(h, lvl) }, { role, statMode })), role === w.role ? right : {}, `${h} ${lvl} ${role} ${statMode}`);
+  const right = widgetPct(lvl) ? { [STAT[w.ops[0][0]]]: widgetPct(lvl) } : {};
+  for (const role of ['rally', 'garrison', undefined]) {
+    const s = side({ [t]: L(h, lvl) }, { role, statMode: 'build' });
+    assert.deepStrictEqual(own(s), role === w.role ? right : {}, `${h} ${lvl} ${role}`);
+    assert.deepStrictEqual(ops(s), {}, 'widgets raise stats, they are not a separate skill effect');
   }
 }
-assert.deepStrictEqual(ops(side({ cav: L('Jabel', 10) }, { role: 'garrison' })), { 101: 15 });
-assert.deepStrictEqual(ops(side({ cav: L('Jabel', 10) }, { role: 'rally' })), {});
 
 // Any skill can have a role, joiner skills too
 const H = { ...HERO_DB, Custom: { cls: 'inf', rarity: 'epic', skills: [{ name: 'x', role: 'garrison', chance: null, q: 'ok', ops: [['101', [1, 2, 3, 4, 5]]] }] } };
@@ -42,18 +45,20 @@ assert.deepStrictEqual(joined('garrison'), { 101: 5 }); assert.deepStrictEqual(j
 for (const role of ['rally', 'garrison']) for (const p of ['offense', 'defense']) {
   const s = side({ inf: L('Amadeus', 10), cav: L('Jabel', 10), arc: L('Saul', 10) }, { role, leaderPreset: p });
   assert.deepStrictEqual(ops(s), Object.fromEntries(Object.entries(LEADER_PRESETS[p].ops)));
+  assert.deepStrictEqual(own({ ...s, statMode: 'build' }), {});
 }
 assert.deepStrictEqual(ops(side({ cav: L('Gordon', 10) }, { role: 'rally' })), {});
 const j = w => ops(side({}, { role: 'garrison', joiners: [{ hero: 'Jabel', level: 5, widget: w }] }));
 assert.deepStrictEqual(j(10), j(0));
-// Manual ops still add on top
-assert.deepStrictEqual(ops(side({ inf: L('Amadeus', 4) }, { role: 'rally', leaderOps: { 102: 3 } })), { 102: 10.5 });
-
-// The kingshotsim presets only add up with +15 on these op codes
-const full = (names, role) => ops(side(Object.fromEntries(['inf', 'cav', 'arc'].map((t, i) => [t, { hero: names[i], lv: [5, 5, 5], widget: 10 }])), { role }));
+assert.deepStrictEqual(own(side({}, { role: 'garrison', statMode: 'build', joiners: [{ hero: 'Jabel', level: 5, widget: 10 }] })), {});
+// The kingshotsim presets only add up with the widgets' +15 on these op codes
+const full = (names, role) => {
+  const s = side(Object.fromEntries(['inf', 'cav', 'arc'].map((t, i) => [t, { hero: names[i], lv: [5, 5, 5], widget: 10 }])), { role, statMode: 'build' });
+  return op => ops(s)[op] + (own(s)[STAT[op]] || 0);
+};
 const offense = full(['Amadeus', 'Petra', 'Marlin'], 'rally'), defense = full(['Eric', 'Hilde', 'Jaeger'], 'garrison');
-for (const op of [101, 102]) assert.strictEqual(offense[op], LEADER_PRESETS.offense.ops[op], `offense ${op}`);
-for (const op of [112, 113]) assert.strictEqual(defense[op], LEADER_PRESETS.defense.ops[op], `defense ${op}`);
+for (const op of [101, 102]) assert.strictEqual(offense(op), LEADER_PRESETS.offense.ops[op], `offense ${op}`);
+for (const op of [112, 113]) assert.strictEqual(defense(op), LEADER_PRESETS.defense.ops[op], `defense ${op}`);
 
 // Stat part: the level drives it in build mode only, level 0 adds nothing, typed numbers win
 const eff = (w, extra = {}) => effectiveStats(side({ inf: L('Amadeus', w) }, { role: 'rally', statMode: 'build', ...extra })).inf;
@@ -67,9 +72,12 @@ assert.strictEqual(eff(0, { leaderPreset: 'offense' }).let, 312.5);           //
 assert.deepStrictEqual(widgetStats('Amadeus', 10), HERO_STATS.Amadeus.excl);
 assert.strictEqual(gearDefault(side({ inf: L('Amadeus', 4) }), 'inf', 'Amadeus').let, 25);
 
-// Optional: the report already includes the widget skill (report mode only)
-const inReport = statMode => ops(side({ inf: L('Amadeus', 10) }, { role: 'rally', statMode, widgetInReport: true }));
-assert.deepStrictEqual(inReport('report'), {}); assert.deepStrictEqual(inReport('build'), { 102: 15 });
+// Report totals already include the widget skill, unless the user says theirs don't
+const inReport = extra => own(side({ inf: L('Amadeus', 10) }, { role: 'rally', ...extra }));
+assert.deepStrictEqual(inReport({ statMode: 'report' }), {});
+assert.deepStrictEqual(inReport({ statMode: 'report', widgetNotInReport: true }), { atk: 15 });
+assert.deepStrictEqual(inReport({ statMode: 'build' }), { atk: 15 });
+assert.ok(!('widgetInReport' in migrateSide(side({}, { widgetInReport: false }), 'rally')), 'the old choice is dropped');
 
 // Migration: widget 0, roles set, and old account-only numbers kept as visible overrides
 {
@@ -84,7 +92,8 @@ assert.deepStrictEqual(inReport('report'), {}); assert.deepStrictEqual(inReport(
   assert.deepStrictEqual(migrateSide(side({ inf: L('Amadeus') }), 'rally').heroOver, {});
   // a chain wave keeps its role, so its widget still counts
   const wave = { name: 'w', side: JSON.parse(JSON.stringify({ ...m, leaders: { inf: L('Amadeus', 6) } })), troops: { inf: 10, cav: 0, arc: 0 } };
-  assert.strictEqual(prepareChain({ defender: side({}), heroes: HERO_DB, waves: [wave] }).W[0].A.skills.fixed['102'], 10);
+  assert.strictEqual(prepareChain({ defender: side({}), heroes: HERO_DB, waves: [wave] }).W[0].A.pt.inf.att, perTroopStats({ ...wave.side, role: 'rally' }).inf.att);
+  assert.deepStrictEqual(own({ ...wave.side, role: 'rally' }), { atk: 10 });
 }
 
 // UI
@@ -95,22 +104,17 @@ assert.ok(/\+15% Lethality/.test(widgetLine('cav', side({ cav: L('Jabel', 10) },
 assert.ok(/Divine Strength/.test(widgetTable()));
 console.log('ok: widgets (levels, roles, presets, build vs report, migration)');
 
-// ---- possible double counting is shown only when an active widget skill meets report totals ----
+// ---- the note appears only when an active widget skill meets report totals ----
 {
-  const { widgetMayDoubleCount, widgetReportToggle } = await import('../js/ui-troops.js');
+  const { widgetReportToggle } = await import('../js/ui-troops.js');
   const mk = (over = {}, hero = 'Amadeus', widget = 4) => ({
     role: 'rally', statMode: 'report', leaderPreset: 'none',
     leaders: { inf: { hero, widget }, cav: { hero: '', widget: 0 }, arc: { hero: '', widget: 0 } }, ...over,
   });
-  assert.ok(widgetMayDoubleCount(mk()));
-  assert.ok(!widgetMayDoubleCount(mk({}, 'Amadeus', 1)));            // no skill before level 2
-  assert.ok(!widgetMayDoubleCount(mk({ role: 'garrison' })));        // rally-only skill
-  assert.ok(widgetMayDoubleCount(mk({ role: 'garrison' }, 'Eric'))); // garrison-only skill
-  assert.ok(!widgetMayDoubleCount(mk({ statMode: 'build' })));
-  assert.ok(!widgetMayDoubleCount(mk({ leaderPreset: 'offense' })));
-  // Without the info icon, the visible text still warns either way.
-  for (const [side, text] of [[mk(), /warnbox.*may be counted twice/s], [mk({ widgetInReport: true }), /warnbox.*are left out, so this side may be too weak/s]]) assert.match(widgetReportToggle('rally.mine', side), text);
-  assert.match(widgetReportToggle('rally.mine', mk(), (topic, text) => text), /Unconfirmed/);
-  assert.strictEqual(widgetReportToggle('rally.mine', mk({ statMode: 'build' })), '');
+  const active = (...a) => activeWidgets(mk(...a)).length;
+  assert.deepStrictEqual([active(), active({}, 'Amadeus', 1), active({ role: 'garrison' }), active({ role: 'garrison' }, 'Eric'), active({ leaderPreset: 'offense' })], [1, 0, 0, 1, 0]);
+  assert.match(widgetReportToggle('rally.mine', mk()), /already include widget skills/);
+  assert.match(widgetReportToggle('rally.mine', mk({ widgetNotInReport: true })), /warnbox.*added on top/s);
+  for (const none of [mk({ statMode: 'build' }), mk({ role: 'garrison' })]) assert.strictEqual(widgetReportToggle('rally.mine', none), '');
 }
-console.log('ok: widget double-count warning');
+console.log('ok: widget note for report totals');
