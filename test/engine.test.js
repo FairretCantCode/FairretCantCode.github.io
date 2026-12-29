@@ -13,9 +13,10 @@ const side = (troops, extra = {}) => ({
 let s = side({ inf: 1, cav: 0, arc: 0 }, { joiners: ['Chenko', 'Chenko', 'Amane', 'Amane'].map(h => ({ hero: h, level: 5 })) });
 assert.ok(Math.abs(familyValues(expectedOps(buildSkills(s, HERO_DB))).DamageUp - 2.25) < 1e-9);
 
-// Duplicate chance joiners don't stack: 4 Petra = one roll of 50% × 50 → 211:25
+// Duplicate chance joiners don't stack: 4 Petra = one skill. It rolls 50% on each of the
+// three troop types' hits, so the target is marked 87.5% of the time: 87.5% × 50 → 211:43.75
 s = side({ inf: 1 }, { joiners: Array(4).fill({ hero: 'Petra', level: 5 }) });
-assert.strictEqual(expectedOps(buildSkills(s, HERO_DB))['211'], 25);
+assert.strictEqual(expectedOps(buildSkills(s, HERO_DB))['211'], 43.75);
 
 // Top-4 by skill level, ties by order
 s = side({ inf: 1 }, { joiners: [{ hero: 'Gordon', level: 1 }, { hero: 'Chenko', level: 5 }, { hero: 'Amane', level: 5 }, { hero: 'Eric', level: 3 }, { hero: 'Fahd', level: 4 }] });

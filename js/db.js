@@ -157,6 +157,7 @@ export const OPS = {
   111: { family: 'DefenseUp',      label: 'Damage Taken Down (own)',      short: 'Dmg taken ↓' },
   112: { family: 'DefenseUp',      label: 'Defense % (own)',              short: 'Defense' },
   113: { family: 'DefenseUp',      label: 'Health % (own)',               short: 'Health' },
+  114: { family: 'DefenseUp',      label: 'Dodge, as less damage taken (own)', short: 'Dodge (as dmg taken ↓)' },
   201: { family: 'OppDamageDown',  label: 'Enemy Damage Dealt Down',      short: 'Enemy dmg ↓' },
   202: { family: 'OppDamageDown',  label: 'Enemy Attack % Down',          short: 'Enemy Atk ↓' },
   203: { family: 'OppDamageDown',  label: 'Enemy damage down (generic / "Lethality Down")', short: 'Enemy Let ↓' },

@@ -17,7 +17,7 @@
 //     The shortlist includes sets that tie in expected mode but roll different chance skills.
 import { TYPES, MAX_COUNTED_JOINERS } from './db.js';
 import { prepareSide, simulate, monteCarlo, perTroopStats, tierMix, buildSkills, expectedOps, typeFamilies, offense, defense } from './engine.js';
-import { getHero, isNoop } from './heroes-data.js';
+import { getHero, isNoop, rollsOnce } from './heroes-data.js';
 import { compareKeys, smallestPassing } from './objectives.js';
 import { rallyScenario } from './scenarios.js';
 import { fightSide } from './roles.js';
@@ -27,7 +27,7 @@ const sum = n => n.inf + n.cav + n.arc;
 
 // ---------- joiner sets ----------
 // All multisets of up to `k` joiners from pool, respecting how many players have each hero.
-// Duplicate chance-skill heroes are skipped (they don't stack, so they only waste a slot),
+// Duplicate chance-skill heroes are skipped (they share one roll, so they only waste a slot),
 // including the same hero at another level.
 export function joinerSets(pool, heroes, k = MAX_COUNTED_JOINERS) {
   // Fail-safe: rare / unknown heroes have no combat effect. They are merged into one filler
@@ -36,7 +36,7 @@ export function joinerSets(pool, heroes, k = MAX_COUNTED_JOINERS) {
   const real = all.filter(p => !isNoop(p._h));
   const filler = all.filter(p => isNoop(p._h));
   if (filler.length) real.push({ ...filler[0], count: filler.reduce((a, p) => a + +p.count, 0), level: 0, _h: getHero(heroes, filler[0].hero) });
-  const once = it => it._h.skills?.[0]?.chance != null;
+  const once = it => rollsOnce(it._h.skills?.[0]);
   const items = real.map(p => ({ ...p, cap: once(p) ? 1 : +p.count }));
   const slots = list => list.filter(it => !once(it)).reduce((s, it) => s + it.cap, 0)
     + new Set(list.filter(once).map(it => it.hero)).size;
@@ -175,7 +175,7 @@ function* groupSteps({ side, role, heroes, sets, presets }) {
   for (const preset of presets) for (const set of sets) {
     if (++n % 100 === 0) yield n / (presets.length * sets.length);
     const skills = buildSkills(candidateSide(side, role, preset, set), heroes);
-    const chanceSig = JSON.stringify(skills.chance.map(c => [c.p, c.ops]).sort());
+    const chanceSig = JSON.stringify(skills.chance.map(c => [c.p, c.ops, c.every, c.hit]).sort());
     const sig = preset + JSON.stringify(Object.entries(skills.fixed).filter(([, v]) => v).sort()) + chanceSig;
     const fam = typeFamilies(expectedOps(skills));
     const vec = TYPES.flatMap(t => [offense(fam[t]), defense(fam[t])]);

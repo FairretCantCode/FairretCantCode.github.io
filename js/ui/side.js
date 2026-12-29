@@ -3,7 +3,7 @@
 // 'garrison.threats.0.side'. Moved from app.js with few changes: renderSide, troopRow (with
 // tierSel), refreshHints, swapEntry, heroStatsCard, refreshSide.
 import { TYPES, TYPE_NAMES, OPS, OP_CODES, STAT_KEYS, STAT_NAMES, tierLabel, canonTier } from '../db.js';
-import { HERO_STATS, describeSkill, getHero, isNoop } from '../heroes-data.js';
+import { HERO_STATS, describeSkill, getHero, isNoop, rollsOnce } from '../heroes-data.js';
 import {
   perTroopStats, buildSkills, expectedOps, familyValues, countedJoiners,
   effectiveStats, leaderHeroes, marchTroops,
@@ -305,7 +305,7 @@ export function refreshSide(key) {
     const hj = getHero(H, j.hero);
     if (counted && hj && isNoop(hj)) badge = `<span class="badge warn">Takes a slot with no effect: ${H[j.hero] ? 'not a combat skill' : 'unknown hero'}</span>`;
     else if (counted && H[j.hero]) {
-      const isChance = H[j.hero].skills?.[0]?.chance != null;
+      const isChance = rollsOnce(H[j.hero].skills?.[0]);
       const dup = isChance && seenChance.has(j.hero);
       if (isChance) seenChance.add(j.hero);
       badge = dup ? '<span class="badge warn">No effect: the same chance skill already counts</span>'

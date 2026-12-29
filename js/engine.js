@@ -7,7 +7,7 @@ import {
   CAV_BYPASS_CHANCE, ARC_VOLLEY_CHANCE, FATIGUE_PER_ROUND, OPS, FAMILIES,
   MAX_SKILL_LEVEL, MAX_COUNTED_JOINERS, LEADER_PRESETS,
 } from './db.js';
-import { HERO_STATS, getHero, widgetStats } from './heroes-data.js';
+import { HERO_STATS, getHero, parseOpKey, rollsOnce, widgetStats } from './heroes-data.js';
 import { boosts, capacityOf } from './pets.js';
 
 // ---------- per-troop stats ----------
@@ -164,14 +164,18 @@ function addSkill(sk, level, fixed, chance, tag, role) {
   const ops = sk.ops.map(([k, lv]) => [String(k), lv[i]]);
   const p = chanceAt(sk.chance, i);
   if (p == null) for (const [k, v] of ops) fixed[k] = (fixed[k] || 0) + v;
-  else chance.push({ p, ops, tag });
+  // Three troop types can each mark a target, so in an average fight it's marked 1 - (1 - p)^3 of the time.
+  else if (sk.hit === 'target') chance.push({ p: 1 - (1 - p) ** TYPES.length, hitP: p, hit: sk.hit, ops, tag });
+  else if (sk.hit) chance.push({ p, hitP: p, hit: sk.hit, ops, tag });
+  else chance.push(sk.every ? { p, every: sk.every, ops, tag } : { p, ops, tag });
 }
 
-// Turns a side into { fixed: {opKey: sum}, chance: [{p, ops:[[opKey,v]]}] }.
-// opKey is "102" (all squads) or "102@arc" (archers only).
+// Turns a side into { fixed: {opKey: sum}, chance: [{p, ops:[[opKey,v]], every?, hit?, hitP?}] }.
+// opKey is "102" (all squads), "102@arc" (archers only) or "102>inf" (only when hitting infantry).
 // Leaders: legendary = all 3 expedition skills, epic = first skill only. Widget skills raise the
 // stats instead (boosts() in pets.js), except in presets, whose totals already include them.
-// Joiners: top 4 by first-skill level; duplicate chance skills only roll once.
+// Joiners: top 4 by first-skill level; duplicate chance skills only roll once,
+// but skills on a fixed schedule (every) add up.
 export function buildSkills(side, heroes) {
   const fixed = {};
   const chance = [];
@@ -195,7 +199,7 @@ export function buildSkills(side, heroes) {
     const h = getHero(heroes, j.hero);   // rare / unknown hero: takes the slot, adds nothing
     const sk = h?.skills?.[0];
     if (!sk) continue;
-    if (sk.chance != null) {
+    if (rollsOnce(sk)) {
       if (seenChance.has(j.hero)) continue;
       seenChance.add(j.hero);
     }
@@ -212,12 +216,13 @@ export function expectedOps(skills) {
 
 // Family multipliers for one squad type (type = null: only all-squad effects).
 // Same op code sums additively (including type-scoped entries), different ops multiply.
-export function familyValues(ops, type = null) {
+// Skills that only work against one troop type need `target`, and are left out without it.
+export function familyValues(ops, type = null, target = null) {
   const byOp = {};
   for (const [key, v] of Object.entries(ops)) {
     if (!v) continue;
-    const [op, only] = key.split('@');
-    if (only && only !== type) continue;
+    const { op, only, vs } = parseOpKey(key);
+    if ((only && only !== type) || (vs && vs !== target)) continue;
     byOp[op] = (byOp[op] || 0) + v;
   }
   const f = { DamageUp: 1, OppDefenseDown: 1, OppDamageDown: 1, DefenseUp: 1 };
@@ -225,6 +230,13 @@ export function familyValues(ops, type = null) {
   return f;
 }
 export const typeFamilies = (ops) => ({ inf: familyValues(ops, 'inf'), cav: familyValues(ops, 'cav'), arc: familyValues(ops, 'arc') });
+// Offense of each squad type against each target: { inf: { inf, cav, arc }, ... }
+const offenseTable = (ops, fam) => {
+  const vs = Object.keys(ops).some(k => k.includes('>'));
+  const row = f => { const o = offense(f); return { inf: o, cav: o, arc: o }; };
+  return Object.fromEntries(TYPES.map(t => [t, vs
+    ? Object.fromEntries(TYPES.map(tt => [tt, offense(familyValues(ops, t, tt))])) : row(fam[t])]));
+};
 export const offense = f => f.DamageUp * f.OppDefenseDown;
 export const defense = f => f.OppDamageDown * f.DefenseUp;
 
@@ -270,18 +282,23 @@ export function armyFactors(A, D) {
   return { armyMin, att: f(A), def: f(D) };
 }
 
+const DODGE = '114';
+// Is a [period, turns] skill active in this round? It first starts on the last turn of the first period.
+const onSchedule = ([period, turns], round) => round >= period - 1 && (round + 1) % period < turns;
+
 // Prepare a side for simulation (cache stats and skills).
 // troopsOverride: troop totals to fight with (search / chain). Their tier mix defaults to the
 // proportions of the side's rows; pass `mix` to set it exactly (e.g. from a per-player allocation).
 export function prepareSide(side, heroes, troopsOverride, mix) {
   const skills = buildSkills(side, heroes);
-  const ops = expectedOps(skills);
+  const ops = expectedOps(skills), fam = typeFamilies(ops);
   return {
     troops: troopsOverride || sideTroops(side),
     pt: perTroopStats(side, mix || tierMix(side)),
     skills,
     expFam: familyValues(ops),
-    expTypeFam: typeFamilies(ops),
+    expTypeFam: fam,
+    expOff: offenseTable(ops, fam),
   };
 }
 
@@ -338,18 +355,25 @@ export function simulate(A, D, { mode = 'expected', fatigue = false, maxRounds =
   const history = [];
   let round = 0;
 
+  // Random fights roll these for each hit, so they're kept apart from the once-a-round effects.
+  const mc = mode !== 'expected';
+  const hitSkills = P.map(x => (mc ? x.skills.chance.filter(c => c.hit) : []));
+  const dodge = P.map(x => (mc ? 1 - 1 / (1 + (+x.skills.fixed[DODGE] || 0) / 100) : 0));
+
   const famFor = (side) => {
-    if (mode === 'expected') return side.expTypeFam;
+    if (mode === 'expected') return { fam: side.expTypeFam, off: side.expOff };
     const o = { ...side.skills.fixed };
-    for (const c of side.skills.chance) if (rng() < c.p) for (const [op, v] of c.ops) o[op] = (o[op] || 0) + v;
-    return typeFamilies(o);
+    delete o[DODGE];
+    for (const c of side.skills.chance) if (!c.hit && (c.every ? onSchedule(c.every, round) : rng() < c.p)) for (const [op, v] of c.ops) o[op] = (o[op] || 0) + v;
+    const fam = typeFamilies(o);
+    return { fam, off: offenseTable(o, fam) };
   };
 
   while (total(n[0]) > 0 && total(n[1]) > 0 && round < maxRounds) {
     const fat = fatigue ? 1 - round * FATIGUE_PER_ROUND : 1;
     const fam = [famFor(A), famFor(D)];
-    const off = fam.map(f => ({ inf: offense(f.inf), cav: offense(f.cav), arc: offense(f.arc) }));
-    const dfn = fam.map(f => ({ inf: defense(f.inf), cav: defense(f.cav), arc: defense(f.arc) }));
+    const off = fam.map(f => f.off);
+    const dfn = fam.map(({ fam: f }) => ({ inf: defense(f.inf), cav: defense(f.cav), arc: defense(f.arc) }));
     const deaths = [{ inf: 0, cav: 0, arc: 0 }, { inf: 0, cav: 0, arc: 0 }];
     const rlog = log ? { round, hits: [] } : null;
     const tgOut = B.map((_, s) => Object.fromEntries(TYPES.map(t => [t, tgMult(frontBatch(s, t)?.tg || [], 'out')])));
@@ -357,6 +381,7 @@ export function simulate(A, D, { mode = 'expected', fatigue = false, maxRounds =
 
     for (let s = 0; s < 2; s++) {
       const e = 1 - s;
+      const marks = { inf: {}, cav: {}, arc: {} };   // effects on enemy squads that were hit this round
       const front = TARGET_ORDER.find(t => n[e][t] > 0);
       for (const t of TYPES) {
         const act = frontBatch(s, t);
@@ -364,14 +389,22 @@ export function simulate(A, D, { mode = 'expected', fatigue = false, maxRounds =
         const squad = act.n;
         const hit = (tt, frac, mult) => {
           const target = frontBatch(e, tt);
-          const tg = tgOut[s][t] * target.in;
+          const bonus = {};
+          for (const c of hitSkills[s]) {
+            // A bonus for another troop type isn't rolled. A mark can come from any hit.
+            if (c.hit === 'bonus' && !c.ops.some(([k]) => { const { only } = parseOpKey(k); return !only || only === t; })) continue;
+            if (rng() < c.hitP) for (const [op, v] of c.ops) { const to = c.hit === 'target' ? marks[tt] : bonus; to[op] = (to[op] || 0) + v; }
+          }
+          if (dodge[e] && rng() < dodge[e]) return;
+          const extra = hitSkills[s].length ? offense(familyValues(bonus, t, tt)) * offense(familyValues(marks[tt])) : 1;
+          const tg = tgOut[s][t] * target.in * extra;
           const d = roundDamage({
             squad, armyMin, att: act.att, def: target.def,
-            counter: COUNTERS[t] === tt, skill: off[s][t] / dfn[e][tt], fatigue: fat,
+            counter: COUNTERS[t] === tt, skill: off[s][t][tt] / dfn[e][tt], fatigue: fat,
           }) * frac * mult * tg;
           const k = Math.ceil(d);
           deaths[e][tt] += k;
-          if (rlog) rlog.hits.push({ side: s, from: t, to: tt, dmg: d, deaths: k, sm: off[s][t] / dfn[e][tt], tg });
+          if (rlog) rlog.hits.push({ side: s, from: t, to: tt, dmg: d, deaths: k, sm: off[s][t][tt] / dfn[e][tt], tg });
         };
         let mult = 1;
         if (t === 'arc') mult = mode === 'expected' ? 1 + ARC_VOLLEY_CHANCE : (rng() < ARC_VOLLEY_CHANCE ? 2 : 1);

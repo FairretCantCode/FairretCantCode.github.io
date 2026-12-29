@@ -1,7 +1,7 @@
 // Shared HTML helpers. Anything the user typed or imported must go through esc() before it's
 // put into HTML, including inside attributes.
 import { TYPES, TYPE_NAMES, OPS, FAMILIES, LEADER_PRESETS } from '../db.js';
-import { HERO_DB, describeSkill } from '../heroes-data.js';
+import { HERO_DB, describeSkill, parseOpKey } from '../heroes-data.js';
 import { countedJoiners } from '../engine.js';
 import { parseNum, formatQty } from '../numfmt.js';
 import { job, getPath, heroes } from '../state.js';
@@ -26,7 +26,7 @@ export const numIn = (path, attrs = '') => {
 };
 export const opts = (list, cur) => list.map(([v, l]) => `<option value="${esc(v)}" ${String(v) === String(cur) ? 'selected' : ''}>${esc(l)}</option>`).join('');
 export const splitBar = n => { const t = sum(n) || 1; return `<div class="bar" aria-hidden="true">${TYPES.map(k => `<span style="width:${n[k] / t * 100}%"></span>`).join('')}</div>`; };
-export const opName = key => { const [op, only] = String(key).split('@'); return esc(`${op} · ${OPS[op]?.label || 'unknown op'}${only ? ` (${TYPE_NAMES[only] || only} only)` : ''}`); };
+export const opName = key => { const { op, only, vs } = parseOpKey(key); return esc(`${op} · ${OPS[op]?.label || 'unknown op'}${only ? ` (${TYPE_NAMES[only] || only} only)` : ''}${vs ? ` (vs ${TYPE_NAMES[vs] || vs} only)` : ''}`); };
 export const typeTroops = n => TYPES.map(t => `<span class="t-${t}">${fmt(n[t])}</span>`).join(' / ');
 export const bars = n => splitBar(n) + `<span class="mono small">${fmt(sum(n))}</span>`;
 

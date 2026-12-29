@@ -401,15 +401,16 @@ Each legendary leader has a **Widget level** (0 = not owned, up to 10).
 
 | Stat (op) | Only when leading a rally | Only when defending |
 |---|---|---|
-| Attack (102) | Amadeus, Petra | Saul, Zoe, Long Fei |
-| Lethality (101) | Helga, Marlin, Rosa, Thrud, Yang | Jabel, Margot, Sophia |
+| Attack (102) | Amadeus, Petra | Saul, Zoe, Long Fei, Wee & Woo |
+| Lethality (101) | Helga, Marlin, Rosa, Thrud, Yang, Ava | Jabel, Margot, Sophia |
 | Defense (112) | | Eric, Vivian, Triton |
-| Health (113) | | Hilde, Jaeger, Alcar |
+| Health (113) | | Hilde, Jaeger, Alcar, Charles |
 
 - The role comes from `side.role` (`'rally'` or `'garrison'`). A widget does nothing when its role
   doesn't match, or when the side has no role.
 - The skill raises the stat itself, together with territory, pets and buffs (see the next section).
-- **Values, stats and roles: confirmed** (three sites agree on all 19 heroes). **Levels where the
+- **Values, stats and roles: confirmed** (three sites agree on all 19 Gen 1-6 heroes; Gen 7
+  comes only from Absy). **Levels where the
   skill improves: probable** (kingshotmastery.com and Absy). **Op codes: probable** (Absy's code; the
   kingshotsim presets only add up with +15 on these ops for their six heroes).
 - **Lethality/Health stat:** only level 10 is published. Lower levels are **derived** (maximum ×
@@ -647,7 +648,24 @@ shows the full number. Invalid entries get a red outline and aren't saved.
   %), and combat stats for T6+ troops. Report bonuses already include hero star stats, so the
   engine doesn't need them.
 - Skills marked `approx` are timed, every-N-turns or extra-hit effects. They are folded into an
-  expected per-round chance. Skills marked `not modelled` have no published number.
+  expected per-round chance: a skill with chance p that lasts n turns is active 1 - (1 - p)^n of the
+  time. Skills marked `not modelled` do nothing in battle.
+- **Leader skills follow Absy's simulator** (`data/catalog.py`). KingshotPro disagrees on Jabel's
+  third skill (it says Lethality, Absy says damage), and on what grows with level for Jaeger's first,
+  Long Fei's first and Yang's third. **Gen 7 (Charles, Ava, Wee & Woo) comes only from Absy.**
+  The screenshot reader has no Gen 7 portraits, so those heroes must be picked by hand.
+- Absy adds widget skills to other bonuses of the same kind. This app multiplies them, because the
+  guide's battle reports show that.
+- **Average and random fights differ on purpose**, as in Absy's simulator. Random fights roll per-hit
+  skills (Petra's Evil Eye, Margot's Sleight Hand and dodge, Yang's Ice Zone, Long Fei's Art of War,
+  Thrud's Reckless Charge) for each troop type's hit, multiplied with everything else. Average fights
+  add them to other bonuses of their kind. Evil Eye counts as active 87.5% of the time there (three
+  chances at 50%), but kingshotsim's preset still says 50%.
+- Skills on a fixed schedule (Alcar, Vivian, Yang, Thrud, Ava) happen on set turns in random fights,
+  and copies from several joiners add up. Copies of a chance skill share one roll.
+- Lasting effects run for their full duration. Absy's random mode ends them a turn early, ends Zoe's
+  3-turn skill after one hit, and never triggers Sophia's Terror bonus. Its average mode doesn't.
+- Wee & Woo's bonus against infantry and archers counts in fights, but not in the skill summary.
 - Saul and Hilde first-skill values come from kingshotsim, because KingshotPro lists no number.
 - Fatigue is speculative and off by default.
 - The army factor uses the current squad size each round. armyMin is fixed at the start.

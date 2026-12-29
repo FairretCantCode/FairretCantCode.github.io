@@ -396,7 +396,8 @@ function portraitFrom(ref) {
   return img;
 }
 await test('every hero has a valid descriptor, and there are three class badges', () => {
-  assert.deepEqual(Object.keys(HERO_REFS).sort(), Object.keys(HERO_DB).sort());
+  // No portraits for Gen 7 yet: screenshots leave those heroes for the user to pick.
+  assert.deepEqual(Object.keys(HERO_REFS).sort(), Object.keys(HERO_DB).filter(h => HERO_DB[h].gen < 7).sort());
   for (const r of Object.values(HERO_REFS)) assert.ok(/^[0-9a-f]{216}$/.test(r.d) && /^[01]{72}$/.test(r.m));
   for (const t of TYPES) assert.match(BADGE_REFS[t], /^[0-9a-f]{144}$/);
 });
