@@ -119,11 +119,9 @@ export function normalizeSide(s, d, role) {
   for (const k of ['pets', 'buffs', 'debuffs']) if (!isObj(s[k])) s[k] = {};
   s.petGen = +s.petGen || 0;
   // Player stats tab. Only there once it's used.
-  for (const [k, parts] of [['reportBuffs', ['pets', 'buffs', 'debuffs']], ['statPlus', ['all', ...TYPES]]]) {
-    if (s[k] === undefined) continue;
-    if (!isObj(s[k])) { delete s[k]; continue; }
-    for (const p of parts) if (s[k][p] !== undefined && !isObj(s[k][p])) delete s[k][p];
-  }
+  if (s.statPlus !== undefined && !isObj(s.statPlus)) delete s.statPlus;
+  for (const p of ['all', ...TYPES]) if (s.statPlus?.[p] !== undefined && !isObj(s.statPlus[p])) delete s.statPlus[p];
+  delete s.reportBuffs; // from an older version of that tab
   s.passives ??= { helga: 0, amadeus: 0 }; s.cap ??= '';
   s.leaderTroops ??= { inf: 0, cav: 0, arc: 0 };
   s.joiners = Array.isArray(s.joiners) ? s.joiners.filter(isObj) : [];

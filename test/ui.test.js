@@ -602,20 +602,12 @@ assert.ok(!R.S.setPath('rally.__proto__.polluted', 1) && {}.polluted === undefin
   clean(P, 'layout');
 }
 
-// ---------- player stats: base stats, raised stats and the benchmark fight ----------
+// ---------- player stats: raised stats and the benchmark fight ----------
 {
   const P = await openPage('garrison.html', sharedStorage());
   const g = 'garrison.mine', text = n => P.$(`[data-ps="${n}"]`).textContent;
   P.tab('stats');
-  P.set(`[data-bind="${g}.reportBuffs.territory"]`, true);
-  P.set(`[data-bind="${g}.reportBuffs.buffs.atk"]`, '15');
-  assert.deepStrictEqual([text('own.atk'), text('base.inf.atk')], ['25.0%', '180.0'], '3.5 / 1.25 - 1');
-  P.set(`[data-bind="${g}.reportBuffs.from"]`, 'solo');
-  assert.ok(P.$('[data-ps="territoryrow"]').hidden && text('own.atk') === '15.0%');
-  // Eric's widget: his Defense skill comes off everyone, and its Health only off infantry
-  P.set(`[data-bind="${g}.reportBuffs.from"]`, 'garrison');
-  P.set(`[data-bind="${g}.leaders.inf.widget"]`, '10');
-  assert.deepStrictEqual([text('widget.def'), text('base.inf.hp'), text('base.cav.hp')], ['15.0%', '180.0', '250.0']);
+  assert.ok(!P.$('[data-ps="base.inf.atk"]') && P.$$('#tab-stats section.sec').length === 4);
   const stats = JSON.stringify(P.S.job().mine.stats);
   assert.match(text('result'), /Add points under Raise stats/);
   P.set(`[data-bind="${g}.statPlus.inf.def"]`, '200');

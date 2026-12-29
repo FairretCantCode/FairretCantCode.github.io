@@ -4,7 +4,7 @@
 //   deaths = ceil(damage)
 import {
   TYPES, tierStats, canonTier, tierRank, tgSkill, tgStatBonus, BASE_LET, BASE_DEF, COUNTERS, TYPE_BONUS, TARGET_ORDER,
-  CAV_BYPASS_CHANCE, ARC_VOLLEY_CHANCE, FATIGUE_PER_ROUND, OPS, FAMILIES,
+  CAV_BYPASS_CHANCE, ARC_VOLLEY_CHANCE, troopSkillShare, FATIGUE_PER_ROUND, OPS, FAMILIES,
   MAX_SKILL_LEVEL, MAX_COUNTED_JOINERS, LEADER_PRESETS,
 } from './db.js';
 import { HERO_STATS, getHero, parseOpKey, rollsOnce, widgetStats } from './heroes-data.js';
@@ -136,7 +136,7 @@ export function perTroopStats(side, mix = tierMix(side)) {
       const a = attPerTroop(base.atk, s.atk + plus.atk, s.let) * attUp, d = defPerTroop(base.hp, s.def + plus.def, s.hp) * defUp;
       att += a * c / tot;
       dfn += d * c / tot;
-      tiers.push({ tier, att: a, def: d, frac: c / tot, tg: tgOn ? tgSkill(t, row.tg) : null });
+      tiers.push({ tier, att: a, def: d, frac: c / tot, skilled: troopSkillShare(tier), tg: tgOn ? tgSkill(t, row.tg) : null });
     }
     out[t] = { att, def: dfn, tiers, mix: Object.fromEntries(parts.map(([tier, c]) => [tier, c / tot])) };
   }
@@ -311,6 +311,8 @@ export function prepareSide(side, heroes, troopsOverride, mix) {
 //            batch (converted by the defense ratio). 'weak' = lowest tier in front.
 //            Order = tierRank (db.js): tier, then TG. An average level ('L8.4') is one batch,
 //            placed by its number, because its real mix is unknown.
+// Cavalry bypass and archer volley need T7 troops. In a blended squad only the T7+ share uses them,
+// and in batch modes it depends on the batch that fights.
 // TrueGold skills are a separate multiplier outside SkillMod, as in Absy's simulator (round.py):
 // dealt multiplier of the attacking squad × taken multiplier of the squad being hit. In 'mc' each
 // rolls once per squad per round. When only part of a blended squad has a skill, its effect is
@@ -331,18 +333,21 @@ export function simulate(A, D, { mode = 'expected', fatigue = false, maxRounds =
     }
     return m;
   };
+  // Share of a blended squad that has the bypass or volley. Counted from the part without, so it's
+  // exactly 1 when every tier has them.
+  const skilledPart = tiers => 1 - (tiers || []).reduce((a, x) => a + x.frac * (1 - (x.skilled ?? 1)), 0);
   const batchesFor = (side, troops) => {
     const b = {};
     for (const t of TYPES) {
       const pt = side.pt[t];
       const list = tierMode === 'blend' || !pt.tiers || pt.tiers.length < 2 ? null
         : [...pt.tiers].sort((x, y) => (tierRank(y.tier) - tierRank(x.tier)) * (tierMode === 'weak' ? -1 : 1));
-      if (!list) { b[t] = [{ tier: null, att: pt.att, def: pt.def, n: troops[t] || 0, tg: tgParts(pt.tiers), in: 1 }]; continue; }
+      if (!list) { b[t] = [{ tier: null, att: pt.att, def: pt.def, n: troops[t] || 0, tg: tgParts(pt.tiers), skilled: skilledPart(pt.tiers), in: 1 }]; continue; }
       let left = troops[t] || 0;
       b[t] = list.map((x, i) => {
         const c = i === list.length - 1 ? left : Math.round((troops[t] || 0) * x.frac);
         left -= c;
-        return { tier: x.tier, att: x.att, def: x.def, n: Math.max(0, c), tg: tgParts([x], true), in: 1 };
+        return { tier: x.tier, att: x.att, def: x.def, n: Math.max(0, c), tg: tgParts([x], true), skilled: x.skilled ?? 1, in: 1 };
       });
     }
     return b;
@@ -407,10 +412,12 @@ export function simulate(A, D, { mode = 'expected', fatigue = false, maxRounds =
           if (rlog) rlog.hits.push({ side: s, from: t, to: tt, dmg: d, deaths: k, sm: off[s][t][tt] / dfn[e][tt], tg });
         };
         let mult = 1;
-        if (t === 'arc') mult = mode === 'expected' ? 1 + ARC_VOLLEY_CHANCE : (rng() < ARC_VOLLEY_CHANCE ? 2 : 1);
-        if (t === 'cav' && front !== 'arc' && n[e].arc > 0) {
-          if (mode === 'expected') { hit(front, 1 - CAV_BYPASS_CHANCE, mult); hit('arc', CAV_BYPASS_CHANCE, mult); }
-          else hit(rng() < CAV_BYPASS_CHANCE ? 'arc' : front, 1, mult);
+        if (t === 'arc') mult = 1 + act.skilled * (mode === 'expected' ? ARC_VOLLEY_CHANCE : rng() < ARC_VOLLEY_CHANCE ? 1 : 0);
+        if (t === 'cav' && front !== 'arc' && n[e].arc > 0 && act.skilled > 0) {
+          // The part of the squad that strikes the archers this round. The rest hits the front line.
+          const past = act.skilled * (mode === 'expected' ? CAV_BYPASS_CHANCE : rng() < CAV_BYPASS_CHANCE ? 1 : 0);
+          if (past < 1) hit(front, 1 - past, mult);
+          if (past > 0) hit('arc', past, mult);
         } else hit(front, 1, mult);
       }
     }

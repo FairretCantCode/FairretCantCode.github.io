@@ -334,7 +334,9 @@ plain (TG0) troops:
 - **Base Attack and Health go up** by ×1.04 / 1.092 / 1.147 / 1.204 / 1.265 at TG1–5. Base
   Lethality and Defense stay at 10.
 - **Troop skills unlock at TG3, improve at TG5, and gain extras at TG8.** They come on top of
-  cavalry bypass (20%) and archer volley (10%):
+  cavalry bypass (20%) and archer volley (10%), which troops have from T7 on (reported by a player,
+  no published source). In a mixed squad only the T7+ share uses them, and an average level like 6.5
+  counts as half T7:
 
 | | TG3 | TG5 | TG8 |
 |---|---|---|---|
@@ -449,16 +451,8 @@ Whiteout Survival research). `test/pets.test.js` checks its worked examples.
 
 ## Player stats tab
 `js/player-stats.js` has the maths, `js/ui/stats.js` the tab. It works on any side of the page.
-- **Base stats** undo the formula above: `A = (1 + C)(1 + y) / (1 + x) − 1`, where x and y are what was
-  active in the battle the report is from. The user describes that battle in `side.reportBuffs`,
-  which is separate from the pets, buffs and territory a fight adds. The widget skill is worked out from
-  the leaders, their widget levels and the kind of battle.
-- **Widget Lethality and Health** are then subtracted from the hero's own troop type, unless "Keep" is
-  ticked. Below widget level 10 they're estimates. Hero stars, gear, research, charms and pet
-  levels stay in.
-- **Raise stats** (`side.statPlus`) adds points to base stats. In report totals each point counts
-  `(1 + x) / (1 + y)` times, because the buffs multiply it too. Only the benchmark fight on this tab
-  uses it, and it averages the Simulate tab's fight over the same random rolls before and after.
+- **Raise stats** (`side.statPlus`) adds points to the stats entered for the side. Only the benchmark fight
+  on this tab uses it, and it averages the Simulate tab's fight over the same random rolls before and after.
 - **All troops** (`statPlus.all`) counts for every type, on top of the type's own points.
 - **What helps most** (`js/stat-impact.js`) raises each stat on its own and shows the change in
   battle score: own troops left % minus enemy troops left %, averaged over 200 random fights. One
@@ -467,10 +461,10 @@ Whiteout Survival research). `test/pets.test.js` checks its worked examples.
   to 1,000. Equal points are
   compared, not what they cost in the game. The file has no page code, so an optimizer can use it.
 - **Fewest points to win** (`js/min-stats.js`) searches for the smallest total that reaches the target,
-  split over the 12 stats. It adds points where they help most until the fight is won, moves points
+  split over the 12 stats. It adds points where they help most until the fight is won, tries going
+  all in on one type for damage and one for taking hits, moves points
   between stats while that lowers the total, and settles the total so it also wins 500 fights with other rolls.
   Slower random searches found totals 0 to 2% lower.
-- With Account only there are no buffs to undo. A preset's widget levels aren't known, so they stay in.
 
 ## Stats, hero gear and army count
 - **Troop stats** (per side): either *Report totals*, where hero stats and gear are already

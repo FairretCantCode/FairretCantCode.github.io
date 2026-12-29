@@ -1,18 +1,15 @@
-// Player stats tab: what raising a player's stats would do, and their stats without buffs or widgets.
+// Player stats tab: what raising a player's stats would do.
 // The same fight as on the Simulate tab is the benchmark, before and after.
 import { TYPES, TYPE_NAMES, STAT_KEYS, STAT_NAMES } from '../db.js';
-import { perTroopStats } from '../engine.js';
-import { PETS } from '../pets.js';
-import { fightSide, reportFrom } from '../roles.js';
+import { effectiveStats, perTroopStats } from '../engine.js';
+import { fightSide } from '../roles.js';
 import { DEFAULT_SEED } from '../solver.js';
-import { widgetSelect } from '../ui-troops.js';
 import { JOB } from '../job.js';
-import { hasReport, OWN_PETS, reportBoosts, baseStats, widgetFlat, hasPlus, plusFor, withPlus } from '../player-stats.js';
+import { hasPlus, withPlus } from '../player-stats.js';
 import { TARGETS, MAX_POINTS, GOAL, battle, addPoints, statImpact } from '../stat-impact.js';
 import { minimumStats, MAX_TOTAL } from '../min-stats.js';
 import { state, save, job, heroes, simOpts, sideAt, sideKey, listSides, roleOfKey, sideLabel } from '../state.js';
 import { $, fmt, pct, esc, tname, numIn, opts, help, section, registerActions, keepFocus } from './dom.js';
-import { warnBox } from './side.js';
 import { view } from './view.js';
 
 const RUNS = 200;
@@ -31,19 +28,16 @@ function opponentKey(key) {
 const player = key => fightSide(sideAt(key), roleOfKey(key));
 
 export function renderStats() {
-  const el = $('#tab-stats'), key = playerKey(), s = player(key), H = heroes();
-  const R = `${key}.reportBuffs`;
+  const el = $('#tab-stats'), key = playerKey(), s = player(key);
   const garrisonPicker = JOB === 'garrison' && key === 'garrison.mine' && state.garrison.threats.length > 1
     ? `<label>Fights against <select data-bind="garrison.simThreat" data-rerender-sim>${opts(state.garrison.threats.map(t => [t.id, t.name || 'Unnamed rally']), state.garrison.simThreat)}</select></label>` : '';
   const cells = fn => STAT_KEYS.map(k => `<td class="num">${fn(k)}</td>`).join('');
-  const out = name => cells(k => `<span data-ps="${name}.${k}"></span>`);
-  const boxes = (path, label) => cells(k => numIn(`${R}.${path}.${k}`, `placeholder="0" aria-label="${label} ${STAT_NAMES[k]} %"`));
   el.innerHTML = `<div>
     ${section('Raise stats', `<div class="tablewrap"><table class="fixed stats">
         <tr><th class="w-type">Type</th>${statHead}</tr>
         ${TARGETS.map(t => `<tr><td>${targetName(t)}</td>${cells(k => `${numIn(`${key}.statPlus.${t}.${k}`, `placeholder="+0" aria-label="Add to ${t === 'all' ? 'all troops' : TYPE_NAMES[t]} ${STAT_NAMES[k]} %"`)}${t === 'all' ? '' : `<span class="alt" data-ps="after.${t}.${k}"></span>`}`)}</tr>`).join('')}
       </table></div>`, {
-    info: help('raising stats', 'Type the points to add, the way the game shows them: 20 turns 500% into 520%. A minus sign lowers a stat. All troops adds to all three types, on top of their own. Your saved setup doesn\'t change.\n\nThe numbers underneath are base stats, without buffs or widgets. Buffs in the report multiply the added points too, as they would in the game.'),
+    info: help('raising stats', `Type the points to add, the way the game shows them: 20 turns 500% into 520%. A minus sign lowers a stat. All troops adds to all three types, on top of their own. Your saved setup doesn't change.\n\nThe numbers underneath are the stats from the setup${s.statMode === 'build' ? ', with leader hero stats and gear' : ''}.`),
     tools: `<label>Player <select data-bind="${JOB}.statSide" data-rerender-sim>${opts(listSides().map(x => [x.sideId, x.label]), listSides().find(x => x.key === key).sideId)}</select></label>
       ${garrisonPicker}
       <button data-act="clearplus">Clear</button>`,
@@ -64,35 +58,6 @@ export function renderStats() {
     tools: `<label>Points to try ${numIn(`${JOB}.statStep`, 'placeholder="10"')}</label>`,
   })}
 
-    ${section('Base stats', `<div class="tablewrap"><table class="fixed stats">
-        <tr><th class="w-type">Type</th>${statHead}</tr>
-        ${TYPES.map(t => `<tr><td>${tname(t)}</td>${cells(k => `<b class="calc" data-ps="base.${t}.${k}"></b><span class="alt" data-ps="shown.${t}.${k}"></span>`)}</tr>`).join('')}
-      </table></div>
-      <div data-ps="basenote"></div>`, {
-    info: help('base stats', `The player's stats without buffs or widgets. ${hasReport(s) ? 'The report\'s own number is under each one.' : 'These are Account only bonuses plus hero stats and gear, so there are no buffs to remove.'}\n\nResearch, governor gear, charms, hero stars and gear, and pet levels are still included.\n\nBuffs multiply, so they're divided back out: base = (1 + report) × (1 + enemy debuffs) ÷ (1 + buffs) − 1.`),
-    tools: `<label class="chk"><input type="checkbox" data-bind="${R}.keepWidgetStats" ${s.reportBuffs?.keepWidgetStats ? 'checked' : ''}> Keep widget Lethality and Health</label>`,
-  })}
-
-    ${section('Widgets', `${s.leaderPreset === 'none' ? `<div class="tablewrap"><table class="fixed fit">
-        <tr><th class="w-type">Type</th><th>Leader</th><th class="w-qty">Widget</th><th class="num">Lethality %</th><th class="num">Health %</th></tr>
-        ${TYPES.map(t => `<tr><td>${tname(t)}</td><td>${esc(s.leaders[t].hero) || '<span class="muted">none</span>'}</td><td>${widgetSelect(key, t, s, H[s.leaders[t].hero])}</td>${['let', 'hp'].map(k => `<td class="num" data-ps="flat.${t}.${k}"></td>`).join('')}</tr>`).join('')}
-      </table></div>` : warnBox('This setup uses a leader preset, so its widget levels aren\'t known and widgets can\'t be taken out. Choose the heroes one by one in the setup to remove them.')}`, {
-    info: help('widgets', 'A widget does two things. Its skill boosts every troop type, but only in the right kind of battle. It also gives Lethality and Health to its hero\'s own troop type. Both are removed.\n\nThe Lethality and Health below level 10 are estimates, because only level 10 is published. Changing a level here changes it in the setup too.'),
-  })}
-
-    ${hasReport(s) ? section('Buffs in the report', `<div class="tablewrap"><table class="fixed">
-        <tr><th class="w-boost"></th>${statHead}</tr>
-        <tr><td>Widget skill</td>${out('widget')}</tr>
-        <tr data-ps="territoryrow"><td><label class="chk"><input type="checkbox" data-bind="${R}.territory" ${s.reportBuffs?.territory ? 'checked' : ''}> Alliance territory</label></td>${out('territory')}</tr>
-        <tr><td>Pet skill level</td>${cells(k => { const id = OWN_PETS[k], p = PETS[id]; return `<select data-bind="${R}.pets.${id}" data-num aria-label="${p.name} skill level" title="${p.name}">${opts([[0, 'Off'], ...p.values.map((v, i) => [i + 1, `${i + 1} (+${v}%)`])], +s.reportBuffs?.pets?.[id] || 0)}</select>`; })}</tr>
-        <tr><td>Other buffs</td>${boxes('buffs', 'Other buffs in the report:')}</tr>
-        <tr class="total"><td>Total buffs</td>${out('own')}</tr>
-        <tr><td>Enemy debuffs</td>${boxes('debuffs', 'Enemy debuffs in the report:')}</tr>
-      </table></div>`, {
-    info: help('buffs in the report', 'Set what was active in the battle the report is from. Anything left out stays in the base stats.\n\nOther buffs: gem buffs and minister appointments. Pet skills: Giant Rhino, Regal White Lion, Alpha Black Panther and Ironclad War Elephant. Enemy debuffs: what the other side took off this player, for example with Moose, Grizzly Bear or Ironclad War Bear.\n\nThis only describes the report. It doesn\'t add buffs to a fight.'),
-    tools: `<label>Report is from <select data-bind="${R}.from">${opts([['rally', 'Leading a rally'], ['garrison', 'Defending'], ['solo', 'Solo march or beast']], reportFrom(s))}</select></label>`,
-  }) : ''}
-
   </div>`;
   refreshStats(true);
 }
@@ -102,21 +67,11 @@ let timer = null;
 export function refreshStats(now = false) {
   const el = $('#tab-stats'), key = playerKey(), s = player(key);
   const set = (name, text) => { const c = $(`[data-ps="${name}"]`, el); if (c) c.textContent = text; };
-  const b = reportBoosts(s), flat = widgetFlat(s), base = baseStats(s), plus = s.statPlus;
-  for (const name of ['widget', 'territory', 'own']) for (const k of STAT_KEYS) set(`${name}.${k}`, b[name][k] || name === 'own' ? `${fmt(b[name][k], 1)}%` : '');
-  const row = $('[data-ps="territoryrow"]', el);
-  if (row) row.hidden = reportFrom(s) !== 'garrison';
-  for (const t of TYPES) {
-    for (const k of ['let', 'hp']) set(`flat.${t}.${k}`, flat[t][k] ? fmt(flat[t][k], 1) : '');
-    for (const k of STAT_KEYS) {
-      const add = plusFor(plus, t, k);
-      set(`base.${t}.${k}`, fmt(base[t][k], 1));
-      set(`shown.${t}.${k}`, hasReport(s) ? `report ${fmt(+s.stats[t][k] || 0, 1)}` : '');
-      set(`after.${t}.${k}`, add ? `${fmt(base[t][k], 1)} → ${fmt(base[t][k] + add, 1)}` : fmt(base[t][k], 1));
-    }
+  const before = effectiveStats(s), next = effectiveStats(withPlus(s));
+  for (const t of TYPES) for (const k of STAT_KEYS) {
+    const a = before[t][k], z = next[t][k];
+    set(`after.${t}.${k}`, a === z ? fmt(a, 1) : `${fmt(a, 1)} → ${fmt(z, 1)}`);
   }
-  $('[data-ps="basenote"]', el).innerHTML = TYPES.some(t => STAT_KEYS.some(k => base[t][k] < 0))
-    ? warnBox('Some base stats are below 0, so more is being removed than the report contains. Check the widget levels and buffs.') : '';
   clearTimeout(timer);
   if (now) renderBenchmark(); else timer = setTimeout(() => { if (view.tab === 'stats') renderBenchmark(); }, 250);
 }

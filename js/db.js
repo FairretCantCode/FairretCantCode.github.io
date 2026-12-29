@@ -119,7 +119,7 @@ export function resolveLevel({ level, tg = null } = {}) {
 }
 
 // TrueGold troop skills, unlocked by TG level (TG3, TG5 upgrade, TG8 extra). They come on top of
-// Ambusher (bypass) and Volley below. No source gives a minimum troop tier for them.
+// Ambusher (bypass) and Volley below. No source gives a minimum troop tier for the TrueGold skills.
 // p = chance, mult = damage multiplier when it fires. out = damage dealt, in = damage taken.
 // Sources: TG3 kingshotmastery.com castle-battle guide ("current in-game tooltip") + Absy
 // troop_skills.py. TG5 and TG8: Absy + kingshotguide.org TG5-TG8 guide (which doesn't give the
@@ -147,6 +147,11 @@ export const TARGET_ORDER = ['inf', 'cav', 'arc'];
 
 export const CAV_BYPASS_CHANCE = 0.20;   // Ambusher: hit archers directly (community figure)
 export const ARC_VOLLEY_CHANCE = 0.10;   // double attack (community figure)
+// Troops get both from this tier on (reported by a player, no published source).
+export const TROOP_SKILL_TIER = 7;
+// The part of a troop id that has them: 1 or 0 for an exact tier. An average level counts the same
+// way as in tierStats, so 'L6.5' is half T6 and half T7.
+export const troopSkillShare = id => { const p = parseTier(id); return p ? Math.min(1, Math.max(0, p.level - TROOP_SKILL_TIER + 1)) : 1; };
 export const FATIGUE_PER_ROUND = 0.0001; // S: from SoS engine, off by default
 
 // SkillMod op codes (skillmod page). Same op = additive, different ops = multiplicative.

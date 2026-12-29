@@ -64,6 +64,15 @@ export function* minimumStats(fight, check, plus, goal) {
   x = yield* shrink(x, 0, total(x));
   state.total = total(x);
 
+  // One type's Attack and Lethality multiply each other, and so do its Defense and Health. Going all in
+  // on one type can beat every small step from here, so try those splits too: one type takes the hits,
+  // one deals the damage. `share` is the part that goes to Defense and Health.
+  for (const tank of TYPES) for (const hitter of TYPES) for (const share of [0, 0.3, 0.45, 0.6, 0.7, 0.8, 0.9, 1]) {
+    const y = SLOTS.map(([t, k]) => (k === 'def' || k === 'hp' ? (t === tank ? share / 2 : 0) : t === hitter ? (1 - share) / 2 : 0));
+    if (wins(scaled(y, total(x) - 1))) { x = yield* shrink(y, 0, total(x) - 1); state.total = total(x); }
+    yield state;
+  }
+
   // 2. Move points between stats while that helps, then see how many are no longer needed.
   for (let step = Math.max(1, Math.round(total(x) / 5)); ; step = Math.floor(step / 2)) {
     for (let moved = true; moved;) {

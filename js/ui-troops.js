@@ -129,7 +129,7 @@ export function tgSkillTable() {
   const desc = e => !e ? '' : `${pct(e.p)} chance: ${e.mult >= 1 ? `+${pct(e.mult - 1)} damage dealt` : `−${pct(1 - e.mult)} damage taken`}`;
   return `<table class="small"><tr><th>Troop</th><th>Skill</th>${TG_SKILL_STEPS.map(s => `<th>TG${s}+ (${TG_SKILL_CONF[s]})</th>`).join('')}</tr>
     ${TYPES.map(t => `<tr><td class="t-${t}">${TYPE_NAMES[t]}</td><td>${tgSkillName(t)}</td>${TG_SKILL_STEPS.map(s => { const k = tgSkill(t, s); return `<td>${[desc(k.out), desc(k.in)].filter(Boolean).join('<br>')}</td>`; }).join('')}</tr>`).join('')}</table>
-    <p class="small muted">TG8 also adds 4 percentage points of infantry Defense and archer Attack (an assumption). These skills come on top of cavalry bypass (20%) and archer volley (10%).</p>`;
+    <p class="small muted">TG8 also adds 4 percentage points of infantry Defense and archer Attack (an assumption). These skills come on top of cavalry bypass (20%) and archer volley (10%), which T7 and higher troops have.</p>`;
 }
 const PET_EFFECT = { own: p => `Your ${STAT_NAMES[p.stat]} up`, enemy: p => `Enemy ${STAT_NAMES[p.stat]} down`, march: () => 'Squad capacity up', rallyCap: () => 'Rally capacity up' };
 export function petTable() {

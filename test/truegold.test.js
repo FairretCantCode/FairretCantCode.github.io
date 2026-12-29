@@ -129,8 +129,8 @@ close(hitOf(firstHit(prep(only('inf'), 'T10-TG5'), prep(only('inf'), 'T10')), 0,
 
 // ---- regression: numbers from the baseline commit (fede3e5), no TG3+ troops and no widgets ----
 // They were recorded when Marlin's Rumhead counted as active 20% of the time (now 36%, because it
-// lasts 2 turns) and Petra's Evil Eye was rolled once a round (now for each hit). The old rules are
-// put back here, so this still tests the fight and not hero data.
+// lasts 2 turns), Petra's Evil Eye was rolled once a round (now for each hit), and T6 cavalry had the
+// bypass (now T7+, see troop-skills.test.js). The old rules are put back here, so this still tests the fight and not hero data.
 {
   const OLD = structuredClone(HERO_DB);
   OLD.Marlin.skills[1].chance = 0.2;
@@ -156,7 +156,8 @@ close(hitOf(firstHit(prep(only('inf'), 'T10-TG5'), prep(only('inf'), 'T10')), 0,
   for (const [mid, tierMode, mode, ...want] of GOLD) {
     const a = mk(troops(30000, 20000, 25000), { inf: mid, cav: 'T10', arc: 'T10.2' }, ['Amadeus', 'Petra', 'Marlin'], { statMode: 'build', passives: { helga: 3, amadeus: 2 } });
     const d = mk(troops(60000, 60000, 60000), { inf: 'T10', cav: 'T6', arc: 'T10.1' }, ['Eric', 'Hilde', 'Jaeger'], { territory: true, leaderPreset: 'defense' });
-    const run = (x, y) => { const r = simulate(prepareSide(x, OLD), prepareSide(y, OLD), { tierMode, mode, rng: rngFrom(7), fatigue: true }); return [r.winner, r.rounds, ...r.lost]; };
+    const old = x => { const p = prepareSide(x, OLD); for (const t of TYPES) for (const part of p.pt[t].tiers) part.skilled = 1; return p; };
+    const run = (x, y) => { const r = simulate(old(x), old(y), { tierMode, mode, rng: rngFrom(7), fatigue: true }); return [r.winner, r.rounds, ...r.lost]; };
     assert.deepStrictEqual(run(a, d), want, `${mid} ${tierMode} ${mode}`);
     // a migrated save (widget 0, roles set, ids upgraded) gives the same result
     assert.deepStrictEqual(run(migrateSide(structuredClone(a), 'rally'), migrateSide(structuredClone(d), 'garrison')), want, `migrated ${mid} ${tierMode} ${mode}`);
