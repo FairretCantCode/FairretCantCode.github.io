@@ -4,12 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Garrison · FairretCantCode's Kingshot Rally Calculator</title>
-  <link rel="stylesheet" href="styles.css?v=d5c0f4a7d2">
+  <link rel="stylesheet" href="styles.css?v=fb3d869121">
   <link rel="stylesheet" href="ocr.css?v=7ff8d46c54" data-ocr-css>
   <!-- Made by scripts/version_files.mjs. Run it after changing any script or stylesheet. -->
   <script type="importmap" id="versions">
   { "imports": {
-    "./js/app.js": "./js/app.js?v=96123735ba",
+    "./js/app.js": "./js/app.js?v=8d0141371f",
     "./js/army.js": "./js/army.js?v=b48956a1f4",
     "./js/badge-refs.js": "./js/badge-refs.js?v=7373c539d6",
     "./js/casualties.js": "./js/casualties.js?v=d15b4984fa",
@@ -21,7 +21,8 @@
     "./js/hero-refs.js": "./js/hero-refs.js?v=a5520206b6",
     "./js/heroes-data.js": "./js/heroes-data.js?v=dc1d4c5757",
     "./js/job.js": "./js/job.js?v=f200b9614a",
-    "./js/migrate.js": "./js/migrate.js?v=e1eb9ab69d",
+    "./js/migrate.js": "./js/migrate.js?v=76dc7bedb7",
+    "./js/min-stats.js": "./js/min-stats.js?v=5b1e927175",
     "./js/numfmt.js": "./js/numfmt.js?v=ce821992d7",
     "./js/objectives.js": "./js/objectives.js?v=8e3a33a860",
     "./js/ocr-cells.js": "./js/ocr-cells.js?v=9772d7312e",
@@ -33,14 +34,16 @@
     "./js/ocr-ui.js": "./js/ocr-ui.js?v=1d32856a66",
     "./js/ocr.js": "./js/ocr.js?v=1bc1de0a0b",
     "./js/pets.js": "./js/pets.js?v=bde52f809b",
+    "./js/player-stats.js": "./js/player-stats.js?v=e2b554d573",
     "./js/presets.js": "./js/presets.js?v=e2d1674db4",
-    "./js/roles.js": "./js/roles.js?v=d5b518cb4d",
+    "./js/roles.js": "./js/roles.js?v=bb3b07f4f3",
     "./js/roster.js": "./js/roster.js?v=4175a71923",
     "./js/save-file.js": "./js/save-file.js?v=7fbabd551a",
     "./js/scenarios.js": "./js/scenarios.js?v=2f251ba870",
     "./js/side-upgrade.js": "./js/side-upgrade.js?v=adba082803",
     "./js/skill-rule.js": "./js/skill-rule.js?v=47a96153a5",
     "./js/solver.js": "./js/solver.js?v=29f1c9d1c9",
+    "./js/stat-impact.js": "./js/stat-impact.js?v=727a5fcbe3",
     "./js/state.js": "./js/state.js?v=dc664f32b8",
     "./js/storage.js": "./js/storage.js?v=3dfe6dc686",
     "./js/ui-troops.js": "./js/ui-troops.js?v=b3a586739b",
@@ -52,8 +55,9 @@
     "./js/ui/search.js": "./js/ui/search.js?v=18f37e7cda",
     "./js/ui/side.js": "./js/ui/side.js?v=c511357d0d",
     "./js/ui/simulate.js": "./js/ui/simulate.js?v=39a1ccd52c",
+    "./js/ui/stats.js": "./js/ui/stats.js?v=86a0313335",
     "./js/ui/threats.js": "./js/ui/threats.js?v=387247a180",
-    "./js/ui/view.js": "./js/ui/view.js?v=7a46bca028"
+    "./js/ui/view.js": "./js/ui/view.js?v=f90e47572d"
   } }
   </script>
 </head>
@@ -93,6 +97,7 @@
     <div id="import-panel"></div>
     <section id="tab-enemy" class="tab"></section>
     <section id="tab-mine" class="tab"></section>
+    <section id="tab-stats" class="tab"></section>
     <section id="tab-sim" class="tab"></section>
     <section id="tab-search" class="tab"></section>
     <section id="tab-chain" class="tab"></section>
@@ -114,6 +119,6 @@
         .then(() => location.reload());
     });
   </script>
-  <script type="module" src="js/app.js?v=96123735ba"></script>
+  <script type="module" src="js/app.js?v=8d0141371f"></script>
 </body>
 </html>

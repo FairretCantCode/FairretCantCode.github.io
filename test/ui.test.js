@@ -32,8 +32,8 @@ const clean = (page, where) => {
   assert.ok(![...page.root.walk()].some(e => e.hasAttribute('onerror') || (e.tagName === 'img' && e.getAttribute('src') === 'x')), `unescaped HTML: ${where}`);
 };
 const TABS = {
-  rally: ['Target garrison', 'My rally', 'Simulate', 'Find a winning rally', 'Rally chain', 'Database'],
-  garrison: ['Incoming rallies', 'My garrison', 'Simulate', 'Find a winning garrison', 'Hold successive rallies', 'Database'],
+  rally: ['Target garrison', 'My rally', 'Player stats', 'Simulate', 'Find a winning rally', 'Rally chain', 'Database'],
+  garrison: ['Incoming rallies', 'My garrison', 'Player stats', 'Simulate', 'Find a winning garrison', 'Hold successive rallies', 'Database'],
 };
 
 // ---------- start page, and the links between pages ----------
@@ -65,7 +65,7 @@ for (const [page, job] of [[R, 'rally'], [G, 'garrison']]) {
   page.window.name = 'kingshot-other';
   page.emit('pageshow');
   assert.strictEqual(page.window.name, `kingshot-${job}`, 'a link to the other page can\'t replace this one, also after Back');
-  for (const t of ['enemy', 'mine', 'sim', 'search', 'chain', 'db']) {
+  for (const t of ['enemy', 'mine', 'stats', 'sim', 'search', 'chain', 'db']) {
     page.tab(t);
     assert.ok(page.$(`#tab-${t}`).textContent.length > 100, `${job} ${t} is empty`);
     assert.strictEqual(page.$$('.tab').filter(s => s.childNodes.length).length, 1, 'only the open tab has content');
@@ -515,7 +515,7 @@ assert.ok(!R.S.setPath('rally.__proto__.polluted', 1) && {}.polluted === undefin
   for (const [id, v] of [['#opt-gen', '2'], ['#opt-tiermode', 'weak']]) { const el = P.$(id); el.value = v; fire(el, 'change'); }
   assert.match(P.$('#active-settings').textContent, /Up to Gen 2.*Weakest tier first/);
   // Every help button has a name and some text.
-  for (const t of ['enemy', 'mine', 'sim', 'search', 'chain', 'db']) {
+  for (const t of ['enemy', 'mine', 'stats', 'sim', 'search', 'chain', 'db']) {
     P.tab(t);
     for (const b of P.$$('.help')) assert.ok(/^Help: ./.test(b.getAttribute('aria-label')) && b.dataset.help.length > 20, t);
   }
@@ -592,7 +592,7 @@ assert.ok(!R.S.setPath('rally.__proto__.polluted', 1) && {}.polluted === undefin
   fire(button(1), 'click');
   assert.ok(more(1).hidden);
   // Headings, info icons and options are in the same place in every section.
-  for (const t of ['enemy', 'mine', 'sim', 'search', 'chain']) {
+  for (const t of ['enemy', 'mine', 'stats', 'sim', 'search', 'chain']) {
     P.tab(t);
     const secs = P.$$(`#tab-${t} section.sec`);
     assert.ok(secs.length, t);
@@ -600,6 +600,53 @@ assert.ok(!R.S.setPath('rally.__proto__.polluted', 1) && {}.polluted === undefin
     for (const h of P.$$(`#tab-${t} .sec-title .help`)) assert.strictEqual(h.parentNode.querySelector('h2') && h.textContent, 'i', t);
   }
   clean(P, 'layout');
+}
+
+// ---------- player stats: base stats, raised stats and the benchmark fight ----------
+{
+  const P = await openPage('garrison.html', sharedStorage());
+  const g = 'garrison.mine', text = n => P.$(`[data-ps="${n}"]`).textContent;
+  P.tab('stats');
+  P.set(`[data-bind="${g}.reportBuffs.territory"]`, true);
+  P.set(`[data-bind="${g}.reportBuffs.buffs.atk"]`, '15');
+  assert.deepStrictEqual([text('own.atk'), text('base.inf.atk')], ['25.0%', '180.0'], '3.5 / 1.25 - 1');
+  P.set(`[data-bind="${g}.reportBuffs.from"]`, 'solo');
+  assert.ok(P.$('[data-ps="territoryrow"]').hidden && text('own.atk') === '15.0%');
+  // Eric's widget: his Defense skill comes off everyone, and its Health only off infantry
+  P.set(`[data-bind="${g}.reportBuffs.from"]`, 'garrison');
+  P.set(`[data-bind="${g}.leaders.inf.widget"]`, '10');
+  assert.deepStrictEqual([text('widget.def'), text('base.inf.hp'), text('base.cav.hp')], ['15.0%', '180.0', '250.0']);
+  const stats = JSON.stringify(P.S.job().mine.stats);
+  assert.match(text('result'), /Add points under Raise stats/);
+  P.set(`[data-bind="${g}.statPlus.inf.def"]`, '200');
+  await until(() => / → /.test(text('result')), 'the benchmark');
+  assert.match(text('after.inf.def'), / → /);
+  assert.strictEqual(JSON.stringify(P.S.job().mine.stats), stats, 'the setup doesn\'t change');
+  // Clicking a stat's effect adds the points
+  P.set('[data-bind="garrison.statStep"]', '25');
+  await until(() => /\+25 to/.test(text('impact')), 'the new step');
+  await until(() => /Best next \+25/.test(text('best')), 'the best stat');
+  assert.strictEqual(P.$$('button.gain').length, 16);
+  assert.strictEqual(P.$$('button.gain.best').length, 1);
+  P.click('[data-act="addplus"][data-i="inf"][data-k="def"]');
+  P.click('[data-act="addplus"][data-i="all"][data-k="hp"]');
+  assert.deepStrictEqual([P.S.job().mine.statPlus.inf.def, P.S.job().mine.statPlus.all.hp], [225, 25]);
+  assert.match(text('after.cav.hp'), /250\.0 → 275\.0/);
+  // The fewest points to win: find them, then add them
+  P.set('[data-bind="garrison.statGoal"]', '60');
+  P.click('[data-act="clearplus"]');
+  P.click('[data-act="findmin"]');
+  await until(() => /in total, for a \d/.test(text('minimum')), 'the minimum');
+  P.click('[data-act="usemin"]');
+  assert.ok(P.S.job().mine.statPlus);
+  assert.match(text('minimum'), /Already/, 'what it found is enough');
+  P.click('[data-act="clearplus"]');
+  assert.ok(!P.S.job().mine.statPlus && !/ → /.test(text('result')));
+  P.set('[data-bind="garrison.statSide"]', 't1');
+  assert.match(text('result'), /Rally A against My garrison/);
+  P.S.job().statSide = 't99'; P.tab('stats');
+  assert.match(text('result'), /My garrison against Rally A/, 'a removed rally');
+  clean(P, 'player stats');
 }
 
 // ---------- blocked storage is shown, and the page still works ----------

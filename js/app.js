@@ -15,6 +15,7 @@ import { view, nav, TABS, currentSide } from './ui/view.js';
 import { bindTierPickers } from './ui-troops.js';
 import { renderSide, refreshSide, chooseCopySource, tierChanged } from './ui/side.js';
 import { renderThreats } from './ui/threats.js';
+import { renderStats, refreshStats } from './ui/stats.js';
 import { renderSim, refreshCasualties } from './ui/simulate.js';
 import { renderSearch } from './ui/search.js';
 import { renderChain, scheduleChain } from './ui/chain.js';
@@ -35,7 +36,7 @@ let redrawWaiting = false; // see redrawIfSafe
 const RENDER = {
   enemy: () => (JOB === 'garrison' ? renderThreats() : renderSide(enemyKey())),
   mine: () => renderSide(`${JOB}.mine`),
-  sim: renderSim, search: renderSearch, chain: renderChain, db: renderDb,
+  stats: renderStats, sim: renderSim, search: renderSearch, chain: renderChain, db: renderDb,
 };
 
 // Draws the current tab. An error (such as a troop tier this version doesn't know) is shown there
@@ -132,6 +133,7 @@ document.addEventListener('input', e => {
     const rm = path.slice(key.length + 1).match(/^(?:(leader)(?:Ratio\.\w+|March)|joiners\.(\d+)\.(?:ratio\.\w+|march))$/);
     if (rm) { const P = rowPath(key, rm[1] ? -1 : +rm[2]); setPath(P.troops, ratioToTroops(getPath(P.ratio), getPath(P.march))); }
     save();
+    if (view.tab === 'stats') { refreshStats(); return; }
     if (el.dataset.rerender) renderSide(key); else refreshSide(key);
     return;
   }
@@ -142,6 +144,7 @@ document.addEventListener('input', e => {
   }
   save();
   if (el.hasAttribute('data-rename')) return;
+  if (area === 'statStep' || area === 'statGoal') { refreshStats(); return; }
   if (['data-rerender-search', 'data-rerender-sim', 'data-rerender-chain'].some(a => el.hasAttribute(a))) { renderCurrent(); return; }
   if (area === 'chain') scheduleChain();
   if (area === 'casualty' || area === 'calib') refreshCasualties();

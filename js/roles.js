@@ -14,11 +14,22 @@ export function fightSide(side, role) {
 // Account-level fields: they describe the leader's account, not this march.
 // Leader heroes, troops, joiners, capacity, territory and role stay with the destination.
 // widgetNotInReport describes the report totals in `stats`, so it goes with them.
-export const ACCOUNT_FIELDS = ['tiers', 'stats', 'statMode', 'heroOver', 'heroGear', 'passives', 'tgSkills', 'widgetNotInReport', 'petGen', 'pets', 'buffs', 'debuffs'];
+export const ACCOUNT_FIELDS = ['tiers', 'stats', 'statMode', 'heroOver', 'heroGear', 'passives', 'tgSkills', 'widgetNotInReport', 'petGen', 'pets', 'buffs', 'debuffs', 'reportBuffs'];
+
+// The battle a side's report totals are from: 'rally' (leading one), 'garrison' (defending) or 'solo'
+// (no widget skill works). Until the user says, it's this side's own job. widgetNotInReport means the
+// totals have no working widget skill, which is what 'solo' stands for.
+export const reportFrom = side => side.reportBuffs?.from || (side.widgetNotInReport ? 'solo' : side.role);
+// Copied stats keep the battle they came from, also when they go to the other job.
+function keepReportFrom(from, out) {
+  if (from.role && from.role !== out.role && from.statMode !== 'build') out.reportBuffs = { ...clone(from.reportBuffs || {}), from: reportFrom(from) };
+}
 
 export function copyAccount(from, to) {
   const out = clone(to);
   for (const k of ACCOUNT_FIELDS) if (from[k] !== undefined) out[k] = clone(from[k]);
+  if (from.reportBuffs === undefined) delete out.reportBuffs; // the old ones described the old totals
+  keepReportFrom(from, out);
   return out;
 }
 
@@ -32,6 +43,8 @@ export function copySetup(from, to, role) {
   out.territory = role === 'garrison' ? !!to.territory : false;
   if (from.role !== role) out.cap = to.cap ?? '';
   out.role = role;
+  delete out.statPlus; // a comparison on the Player stats tab, not part of the setup
+  keepReportFrom(from, out);
   return out;
 }
 

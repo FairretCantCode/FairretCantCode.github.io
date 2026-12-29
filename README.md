@@ -43,9 +43,10 @@ can open another copy.
 |---|---|---|
 | 1 | Target garrison | Incoming rallies (as many as you like) |
 | 2 | My rally | My garrison |
-| 3 | Simulate | Simulate, against each incoming rally |
-| 4 | **Find a winning rally** | **Find a winning garrison** |
-| 5 | Rally chain (double and successive rallies) | Hold successive rallies |
+| 3 | Player stats | Player stats |
+| 4 | Simulate | Simulate, against each incoming rally |
+| 5 | **Find a winning rally** | **Find a winning garrison** |
+| 6 | Rally chain (double and successive rallies) | Hold successive rallies |
 
 The **Database** tab is the same on both pages: formula, troop stats, op codes, heroes, gear and
 charms.
@@ -445,6 +446,31 @@ Whiteout Survival research). `test/pets.test.js` checks its worked examples.
 - **Sources:** skill values and generations are from kingshotguide.org, a single fan site (the top
   Moose and Grizzly Bear values also match kingshot.net). KingshotPro has pet levels but no skills.
 - **Assumption:** only the leader's pets count. The guide's author says so about gem buffs.
+
+## Player stats tab
+`js/player-stats.js` has the maths, `js/ui/stats.js` the tab. It works on any side of the page.
+- **Base stats** undo the formula above: `A = (1 + C)(1 + y) / (1 + x) − 1`, where x and y are what was
+  active in the battle the report is from. The user describes that battle in `side.reportBuffs`,
+  which is separate from the pets, buffs and territory a fight adds. The widget skill is worked out from
+  the leaders, their widget levels and the kind of battle.
+- **Widget Lethality and Health** are then subtracted from the hero's own troop type, unless "Keep" is
+  ticked. Below widget level 10 they're estimates. Hero stars, gear, research, charms and pet
+  levels stay in.
+- **Raise stats** (`side.statPlus`) adds points to base stats. In report totals each point counts
+  `(1 + x) / (1 + y)` times, because the buffs multiply it too. Only the benchmark fight on this tab
+  uses it, and it averages the Simulate tab's fight over the same random rolls before and after.
+- **All troops** (`statPlus.all`) counts for every type, on top of the type's own points.
+- **What helps most** (`js/stat-impact.js`) raises each stat on its own and shows the change in
+  battle score: own troops left % minus enemy troops left %, averaged over 200 random fights. One
+  average fight isn't used, because it changes in jumps and small raises can look worthless. Below a
+  target win chance (50% unless changed), it also finds about how many points in that stat reach it, up
+  to 1,000. Equal points are
+  compared, not what they cost in the game. The file has no page code, so an optimizer can use it.
+- **Fewest points to win** (`js/min-stats.js`) searches for the smallest total that reaches the target,
+  split over the 12 stats. It adds points where they help most until the fight is won, moves points
+  between stats while that lowers the total, and settles the total so it also wins 500 fights with other rolls.
+  Slower random searches found totals 0 to 2% lower.
+- With Account only there are no buffs to undo. A preset's widget levels aren't known, so they stay in.
 
 ## Stats, hero gear and army count
 - **Troop stats** (per side): either *Report totals*, where hero stats and gear are already

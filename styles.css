@@ -236,6 +236,10 @@ table.results td > .row { flex-wrap: nowrap; gap: 6px; justify-content: flex-end
 tr.has-more > td { border-bottom: 0; }
 tr.more > td { padding: 0 0 16px; }
 
+/* Player stats: the effect of one stat. Click to add it. */
+button.gain { width: 100%; text-align: right; font-variant-numeric: tabular-nums; }
+button.gain.best { border-color: var(--gold); color: var(--gold); font-weight: 600; }
+
 /* ---------- status text ---------- */
 .badge { color: var(--ink2); font-size: 13px; }
 .badge.ok { color: var(--ok); }
