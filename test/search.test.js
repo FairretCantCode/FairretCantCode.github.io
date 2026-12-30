@@ -124,6 +124,39 @@ const rally = (n, extra) => prepareSide({ ...side({ inf: 0, cav: 0, arc: 0 }, ex
   await assert.rejects(searchSide({ side: mine, scenario: threatScenario(threats), heroes: HERO_DB, pool: POOL, capacity: 90000, step: 5, presets: ['current'], mcRuns: 5000, shouldStop: () => stop }), SearchStopped);
 }
 
+// ---------- fragile splits at the top of the average fight don't hide a safer one ----------
+{
+  // A real fight where the average-fight shortlist held only splits that win about 92% of the time,
+  // while others win over 99%.
+  const stats = rows => Object.fromEntries(['inf', 'cav', 'arc'].map((t, i) => [t, { atk: rows[i][0], let: rows[i][1], def: rows[i][2], hp: rows[i][3] }]));
+  const lead = (...names) => Object.fromEntries(['inf', 'cav', 'arc'].map((t, i) => [t, { hero: names[i], lv: [5, 5, 5], widget: 10 }]));
+  const base = { tiers: { inf: 'L10-TG3', cav: 'L10-TG3', arc: 'L10-TG3' }, statMode: 'report', pets: { moose: 7 }, debuffs: { atk: 20, def: 20 } };
+  const mine = side({ inf: 500000, cav: 200000, arc: 300000 }, {
+    ...base, leaders: lead('Amadeus', 'Hilde', 'Marlin'), buffs: { atk: 20, def: 20, let: 20, hp: 20 },
+    stats: stats([[713.3, 640.7, 709, 682.9], [663.2, 584.8, 633.5, 502.5], [695.2, 641.7, 659, 569.6]]),
+  });
+  const garrison = prepareSide({ ...side({ inf: 600000, cav: 200000, arc: 200000 }, {
+    ...base, leaders: lead('Zoe', 'Hilde', 'Saul'),
+    stats: stats([[931, 851.7, 936.4, 1058.2], [804, 795.9, 857.4, 513.5], [834.1, 886.6, 863.5, 553.1]]),
+  }), role: 'garrison' }, HERO_DB);
+  const scenario = rallyScenario(garrison);
+  const out = await searchSide({
+    side: mine, scenario, heroes: HERO_DB, capacity: 1000000, step: 5, presets: ['current'], // 200 random fights, as in the app
+    pool: ['Saul', 'Fahd', 'Chenko'].map(hero => ({ hero, count: 4, level: 5 })),
+  });
+  const best = out.results[0];
+  // Judged with rolls the search never saw. The average fight's own favourite is the control.
+  const odds = async e => (await scenario.chance(prepareEntry(mine, 'rally', HERO_DB, e), { runs: 400, seed: 7 })).success;
+  const favourite = [...out.results].sort((a, b) => compareKeys(a.key, b.key))[0];
+  const [found, fragile] = [await odds(best), await odds(favourite)];
+  assert.ok(fragile < 0.96, `the average fight's favourite is fragile here (${fragile})`);
+  assert.ok(found >= 0.98, `${names(best)} ${JSON.stringify(best.split.pct)} only wins ${found}`);
+  // Entries found on the way are real, checked results, and none is listed twice.
+  assert.ok(out.results.slice(0, out.checked).every(e => e.chance));
+  assert.strictEqual(new Set(out.results.map(e => e.joiners.join() + JSON.stringify(e.split.n))).size, out.results.length);
+  console.log(`  fragile favourite ${JSON.stringify(favourite.split.pct)} wins ${fragile}, search picks ${JSON.stringify(best.split.pct)} at ${found}`);
+}
+
 // ---------- splits: equal totals, and per-player limits ----------
 {
   for (const cap of [99999, 100001, 12345, 777]) for (const sp of troopSplits(cap, 10)) assert.strictEqual(total(sp.n), cap);

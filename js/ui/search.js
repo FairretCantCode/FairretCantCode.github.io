@@ -314,9 +314,10 @@ function rankingText(L) {
     waves: 'average waves held (in 0.05-wave steps), average troops left, then fewest attackers left.',
   }[kind];
   return panel('search.ranking', 'How results are ranked', `<ul>
-      <li>One average fight per opponent picks the ${out.checked} best options. Its order: ${avg}</li>
-      <li>Those ${out.checked} options have a chance shown, and are ranked by ${out.mcRuns} random fights per opponent: ${mc}</li>
-      <li>The rest keep their average-fight order. An option that only looks good with luck can be missed.</li>
+      <li>One average fight per opponent picks a shortlist. Its order: ${avg}</li>
+      <li>Quick random fights then look for safer troop mixes and joiners near the shortlist.</li>
+      <li>The ${out.checked} options checked this way have a chance shown, and are ranked by ${out.mcRuns} random fights per opponent: ${mc}</li>
+      <li>The rest keep their average-fight order. A better option can still be missed.</li>
       <li>A draw isn't a win or a hold. The same search always gives the same order.</li>
       <li>Tested ${out.finalists} joiner sets on ${fmt(out.splits)} troop mixes, chosen from ${fmt(out.combos)} different combinations of leaders and joiners. Every set that no other set beats on attack and defense was kept${out.trimmed ? ', except as noted in the warning above' : ''}. A better mix could still fall between two steps.</li>
       <li><b>Check</b> runs ${CHECK_RUNS} random fights if needed, and looks for the smallest army that works. It doesn't change the order.</li></ul>`, { meta: `${fmt(out.total)} fights, ${fmt(L.seconds, 1)} seconds` });

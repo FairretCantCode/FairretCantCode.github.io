@@ -15,6 +15,8 @@
 //  2. Run every kept set on every troop split, and rank by the scenario's key.
 //  3. Run Monte Carlo on a shortlist with fixed seeds, and rank the shortlist by its chances.
 //     The shortlist includes sets that tie in expected mode but roll different chance skills.
+//  4. Search outward from the shortlist with random fights. Expected mode can put a whole cluster
+//     of fragile splits on top, and a safer split far from them would never be checked.
 import { TYPES, MAX_COUNTED_JOINERS } from './db.js';
 import { prepareSide, simulate, monteCarlo, perTroopStats, tierMix, buildSkills, expectedOps, typeFamilies, offense, defense } from './engine.js';
 import { getHero, isNoop, rollsOnce } from './heroes-data.js';
@@ -340,13 +342,37 @@ export async function searchSide({
         total += scenario.fights;
       }
     }
+    const full = new Map(); // entry → its chances from all the runs
+    const roll = async (e, runs, frac) => {
+      if (runs === mcRuns && full.has(e)) return full.get(e);
+      total += runs * scenario.fights;
+      const c = await scenario.chance(prepare(e.preset, e.set, baseOf(e.preset, e.set), e.split), { runs, seed, pause: () => pause(frac) });
+      if (runs === mcRuns) full.set(e, c);
+      return c;
+    };
     for (let i = 0; i < checked.length; i++) {
-      const e = checked[i];
-      e.chance = await scenario.chance(prepare(e.preset, e.set, baseOf(e.preset, e.set), e.split), {
-        runs: mcRuns, seed, pause: () => pause(0.6 + 0.4 * i / checked.length),
-      });
-      total += mcRuns * scenario.fights;
-      await pause(0.6 + 0.4 * (i + 1) / checked.length);
+      checked[i].chance = await roll(checked[i], mcRuns, 0.6 + 0.2 * i / checked.length);
+      await pause(0.6 + 0.2 * (i + 1) / checked.length);
+    }
+
+    // ---- 4. search outward from the shortlist ----
+    const known = new Map([...results, ...checked].map(e => [entryKey(e), e]));
+    const entryFor = (like, group, set, sp) => {
+      const k = entryKey({ preset: like.preset, set, split: sp });
+      if (!known.has(k)) {
+        known.set(k, makeEntry(like.preset, set, sp, mixOf(sp), scenario.evaluate(prepare(like.preset, set, baseOf(like.preset, set), sp)), group));
+        total += scenario.fights;
+      }
+      return known.get(k);
+    };
+    const found = await refine({
+      checked, splits, kept, entryFor,
+      quick: e => roll(e, Math.min(mcRuns, QUICK_RUNS), 0.8), full: e => roll(e, mcRuns, 0.9), onStep: f => pause(0.8 + 0.15 * f),
+    });
+    for (const e of found) if (!checked.includes(e)) {
+      e.chance = await roll(e, mcRuns, 0.95);
+      checked.push(e);
+      await pause(0.95);
     }
     checked.sort((a, b) => compareKeys(a.chance.key, b.chance.key) || compareKeys(a.key, b.key));
     const inList = new Set(checked);
@@ -365,6 +391,70 @@ export async function searchSide({
     groups: groups.length, finalists: kept.length, frontSize, trimmed, splits: splits.length,
     checked: checked.length, mcRuns, seed, excluded,
   };
+}
+
+const entryKey = e => `${e.preset}|${e.set.map(j => `${j.hero}:${j.level}`).join()}|${TYPES.map(t => e.split.n[t]).join()}`;
+
+const QUICK_RUNS = 60;           // random fights per opponent for each candidate in refine()
+const REFINE_STARTS = 3;         // most starting points
+const REFINE_SETS = 8;           // other joiner sets tried on the best split
+const REFINE_STEPS = [20, 10, 5]; // % of the army moved from one troop type to another
+
+// Climbs from the best checked entries to better troop splits, judged by random fights, then tries
+// other joiner sets on the best split. Returns the entries worth a full check.
+//   entryFor(like, group, set, split)   the entry for that army, with the same leaders as `like`
+//   quick(entry), full(entry)           its chances from a few random fights, or from all of them
+// The exact chance is compared before the ranking key. The key rounds chances to 5-point steps, so a
+// climb would stop at 95% and only look for fewer losses, which is what leads to fragile splits.
+async function refine({ checked, splits, kept, entryFor, quick, full, onStep }) {
+  const scorer = (cache, run) => async e => {
+    if (!cache.has(e)) {
+      const c = await run(e);
+      cache.set(e, [c.success ?? 0, ...c.key]);
+    }
+    return cache.get(e);
+  };
+  const cache = new Map(), at = scorer(cache, quick), exactly = scorer(new Map(), full);
+  const climb = async (start, at, steps = REFINE_STEPS) => {
+    let best = start, key = await at(start);
+    for (const step of steps) for (let moved = true; moved;) {
+      moved = false;
+      const from = best.split.pct, tried = new Set([best.split]);
+      for (const a of TYPES) for (const b of TYPES) {
+        if (a === b) continue;
+        const d = Math.min(step, from[a]);
+        const p = { ...from, [a]: from[a] - d, [b]: from[b] + d };
+        const sp = nearest(splits, [p.inf, p.cav, p.arc]);
+        if (tried.has(sp)) continue;
+        tried.add(sp);
+        const e = entryFor(start, start.group, start.set, sp), k = await at(e);
+        await onStep(0.5);
+        if (compareKeys(k, key) < 0) { best = e; key = k; moved = true; }
+      }
+    }
+    return best;
+  };
+  const byKey = (a, b) => compareKeys(cache.get(a), cache.get(b));
+
+  // Start from the best entry of each army type, so one crowded corner can't take every start.
+  const starts = new Map();
+  for (const e of [...checked].sort((a, b) => compareKeys(a.chance.key, b.chance.key))) {
+    const arch = archetype(e.split.pct);
+    if (starts.size < REFINE_STARTS && !starts.has(arch)) starts.set(arch, e);
+  }
+  const tops = [];
+  for (const e of starts.values()) tops.push(await climb(e, at));
+  const top = [...tops].sort(byKey)[0];
+
+  const others = kept.filter(g => g.preset === top.preset && g !== top.group).map(g => entryFor(top, g, g.set, top.split))
+    .sort((a, b) => compareKeys(a.key, b.key)).slice(0, REFINE_SETS);
+  for (const e of others) { await at(e); await onStep(1); }
+  const better = [top, ...others].sort(byKey)[0];
+  if (better !== top) tops.push(await climb(better, at));
+  // A few fights can't tell 96% from 99.8%: both often win them all. So finish with all the runs,
+  // from every find, because the few fights can't tell which of them is the best either.
+  for (const e of new Set(tops)) tops.push(await climb(e, exactly, REFINE_STEPS.slice(1)));
+  return [...new Set([...tops, ...others.sort(byKey).slice(0, 3)])];
 }
 
 function makeEntry(preset, set, split, mix, ev, group) {

@@ -158,8 +158,9 @@ leaves the least garrison. A draw ranks between the two.
 
 **Random fights decide the top rows.** Expected-value fights choose a shortlist: the top 6, the best
 split of other joiner sets up to 12 rows, and the best result of each army type. Joiner sets that
-tie in expected value but roll different chance skills are added (up to 2 for each). The shortlist is
-then ordered by 200 random fights per opponent (rows with a chance shown):
+tie in expected value but roll different chance skills are added (up to 2 for each). Quick random
+fights then look for better splits and joiner sets, starting from the shortlist, and add what they
+find. All of these are then ordered by 200 random fights per opponent (rows with a chance shown):
 - **Rally:** win chance in 5-point steps, then fewest average losses. If the chance is about 0:
   most garrison destroyed, then fewest losses.
 - **Possible rallies:** the worst hold chance, the average hold chance (both in 5-point steps),
@@ -202,7 +203,12 @@ One search is used for both jobs. It changes one side and scores it in a scenari
 2. **Splits.** Every set is tested on every troop split, all at the same total size. With the real
    army, this includes the extreme splits your players can send, such as the most infantry
    possible.
-3. **Random fights** reorder the shortlist, as described above.
+3. **Random fights** check the shortlist.
+4. **Searching outward.** The average fight can put a cluster of fragile splits on top, while a safer
+   split ranks 30th. So the search starts from the best checked army of up to 3 army types and moves
+   20, 10, then 5% of the troops between types while 60 random fights say it helps. It then tries up
+   to 8 other joiner sets on the best split, and repeats the 10 and 5% moves from each find with all
+   200 fights, because 60 can't tell a 96% chance from 99.8%. The best finds get the full check and join the ranking.
 
 `test/search.test.js` checks this against brute force in six small cases, covering both jobs. The
 best result has the same score in all six. It also has a case where the best garrison against one
@@ -210,7 +216,8 @@ rally falls to a second rally, while the best garrison for both holds.
 
 **Limits**
 - Splits are tested in steps (5-25%), so a better one can fall between two steps.
-- The shortlist comes from expected-value fights. An army that's only better with luck can be missed.
+- The outward search starts from an expected-value shortlist and only follows improvements, so a
+  better army far from all its starting points can be missed.
 - Chances have random error: about 3.5 percentage points (one standard error) near 50% with 200
   fights.
 - The chain optimizer's beam search (6 plans kept, 24 joiner sets per wave) isn't guaranteed to
