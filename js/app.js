@@ -7,7 +7,7 @@ import { ratioToTroops } from './army.js';
 import { parseNum, formatQty } from './numfmt.js';
 import { saveTextFile } from './save-file.js';
 import {
-  save, getPath, setPath, job, sideAt, rowPath, SIDE_KEY, enemyKey, exportText,
+  save, getPath, setPath, job, sideAt, rowPath, SIDE_KEY, enemyKey, exportText, exportSideText, listSides,
   dropResults, onReplace, onSidePatched, onSaveStatus, onHeroesChanged,
 } from './state.js';
 import { $, esc, opts, actions, keepFocus, toast, bindDisclosure, MAX_GEN } from './ui/dom.js';
@@ -71,7 +71,16 @@ function show(tab) {
 nav.show = tab => { show(tab); $(`#tabs [data-tab="${view.tab}"]`)?.focus?.(); };
 nav.renderCurrent = renderCurrent;
 
+// What to export: everything, or one of this page's sides. Redrawn when the menu opens, because
+// incoming rallies can be added, renamed and removed.
+function syncExport() {
+  const el = $('#export-what'), cur = el.value, list = [['', 'Both setups'], ...listSides().map(x => [x.sideId, `${x.label} only`])];
+  el.innerHTML = opts(list, list.some(([v]) => v === cur) ? cur : '');
+}
+document.addEventListener('click', e => { if (e.target.closest?.('.menu > summary')) syncExport(); });
+
 function syncHeader() {
+  syncExport();
   $('#opt-gen').innerHTML = opts([[0, 'All'], ...Array.from({ length: MAX_GEN }, (_, i) => [i + 1, `Gen ${i + 1}`])], job().maxGen);
   $('#opt-gen').value = String(+job().maxGen || 0);
   $('#opt-tiermode').value = job().tierMode || 'blend';
@@ -190,15 +199,16 @@ $('#opt-tiermode').addEventListener('change', e => {
 });
 $('#opt-fatigue').addEventListener('change', e => { job().fatigue = e.target.checked; settingChanged(job().fatigue ? 'Fatigue on' : 'Fatigue off'); });
 $('#btn-reset').addEventListener('click', askReset);
-// Export: `text` has this page's job as it is now, plus the other job and custom heroes read
+// Export: everything, or one side (exportSideText). For everything, `text` has this page's job as it is now, plus the other job and custom heroes read
 // fresh from storage. It's built synchronously, and nothing may be awaited before saveTextFile():
 // browsers only open a Save window directly from the click.
 $('#btn-export').addEventListener('click', async e => {
-  const text = exportText();
+  const side = listSides().find(x => x.sideId === $('#export-what').value);
+  const text = side ? exportSideText(side.sideId) : exportText();
   const btn = e.target.closest('button');
   btn.disabled = true; // one Save window at a time
   try {
-    const r = await saveTextFile(text);
+    const r = await saveTextFile(text, side ? { suggested: `kingshot ${side.label}`, remember: false } : {});
     if (r.status === 'saved') toast(`Saved ${r.name}`);
     if (r.status === 'downloading') toast(`Download started: ${r.name}`);
   } catch (err) {

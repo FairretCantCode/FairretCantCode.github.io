@@ -211,8 +211,12 @@ export function fromV1(raw) {
 }
 
 // ---------- files ----------
-// Check a whole file before anything is replaced. → { kind: 'old' | 'current', parts } where
-// parts has rally, garrison and/or shared ({ customHeroes, extra }). Throws if any part is bad.
+// A file has either whole setups or one side: { format, version, side: { role, label, setup },
+// shared: the custom heroes that side uses }.
+//
+// Check a whole file before anything is replaced. → { kind: 'old' | 'current' | 'side', parts,
+// side } where parts has rally, garrison and/or shared ({ customHeroes, extra }), and side is only
+// set for a one-side file. Throws if any part is bad.
 export function parseFile(raw) {
   if (isV1(raw)) {
     const { rally, customHeroes, extra } = fromV1(raw);
@@ -223,12 +227,34 @@ export function parseFile(raw) {
   if (+raw.version > VERSION) throw new Error('This file is from a newer version of the app.');
   if (+raw.version !== VERSION) throw new Error('This file\'s version isn\'t supported.');
   const parts = {};
+  let side;
+  if (raw.side !== undefined) {
+    const { role, label, setup } = isObj(raw.side) ? raw.side : {};
+    if (!['rally', 'garrison'].includes(role) || !isObj(setup) || !isObj(setup.stats) || !isObj(setup.leaderTroops)) throw new Error('The side in this file is incomplete.');
+    const name = String(label || (role === 'rally' ? 'Rally' : 'Garrison'));
+    side = { role, label: name, setup: normalizeSide(clone(setup), newSide(name, { inf: 0, cav: 0, arc: 0 }, [0, 0, 0, 0], role), role) };
+  }
   for (const n of JOBS) if (raw[n] !== undefined) parts[n] = normalizeJob(n, raw[n]);
   if (raw.shared !== undefined) {
     const { customHeroes = {}, extra = {} } = isObj(raw.shared) ? raw.shared : { customHeroes: null };
     if (!isObj(customHeroes) || !isObj(extra)) throw new Error('The shared data is damaged.');
     if (Object.keys(customHeroes).length || Object.keys(extra).length) parts.shared = clone({ customHeroes, extra });
   }
+  if (side) return { kind: 'side', parts, side };
   if (!Object.keys(parts).length) throw new Error('This file has nothing to import.');
   return { kind: 'current', parts };
 }
+
+// Every side in a parsed file that can be imported by itself → [{ id, label, role, setup }].
+// `first` is the job to list first.
+export function sidesIn({ parts, side }, first = 'rally') {
+  if (side) return [{ id: 'side', ...side }];
+  const of = {
+    rally: J => [['mine', 'My rally', 'rally', J.mine], ['enemy', 'Target garrison', 'garrison', J.enemy]],
+    garrison: J => [['mine', 'My garrison', 'garrison', J.mine], ...J.threats.map(t => [t.id, t.name || 'Incoming rally', 'rally', t.side])],
+  };
+  return [...JOBS].sort((a, b) => (b === first) - (a === first)).filter(n => parts[n])
+    .flatMap(n => of[n](parts[n]).map(([id, label, role, setup]) => ({ id: `${n}:${id}`, label, role, setup })));
+}
+// Names of every hero a side uses or lets its players bring.
+export const heroesUsed = s => [...new Set([...TYPES.map(t => s.leaders?.[t]?.hero), ...(s.joiners || []).flatMap(j => [j.hero, ...(j.avail?.heroes || [])])])].filter(Boolean);

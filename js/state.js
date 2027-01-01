@@ -7,9 +7,9 @@
 import { HERO_DB } from './heroes-data.js';
 import { JOB } from './job.js';
 import { openStore, withLock } from './storage.js';
-import { defaultJob, newThreat } from './migrate.js';
+import { defaultJob, newThreat, heroesUsed, VERSION } from './migrate.js';
 import { ratioToTroops, troopsToRatio } from './army.js';
-import { patchSide } from './roles.js';
+import { patchSide, importedSetup } from './roles.js';
 
 const browserStorage = (() => { try { return window.localStorage; } catch { return null; } })();
 const locks = (() => { try { return window.navigator?.locks; } catch { return undefined; } })();
@@ -154,6 +154,12 @@ export function importParts(parts, seen) {
 }
 // Synchronous, because browsers only open a Save window directly from a click.
 export const exportText = () => store.exportText(job());
+// One side by itself, with the custom heroes it uses. Also synchronous.
+export function exportSideText(sideId) {
+  const key = sideKey(JOB, sideId), setup = sideAt(key);
+  const customHeroes = Object.fromEntries(heroesUsed(setup).filter(h => Object.hasOwn(state.customHeroes, h)).map(h => [h, state.customHeroes[h]]));
+  return JSON.stringify({ format: 'kingshot-calc', version: VERSION, side: { role: roleOfKey(key), label: sideLabel(key), setup }, shared: { customHeroes } }, null, 2);
+}
 
 // ---------- paths ("rally.mine.stats.inf.atk") ----------
 // Names used as path parts (heroes) can contain dots, so encode them with pathKey().
@@ -285,6 +291,25 @@ export function applySidePatch(mode, sideId, patch, { epoch: startedIn = epoch }
   save();
   sideListeners.forEach(fn => fn(key));
   return true;
+}
+
+// Replace one side with one from a file ({ label, setup }, checked by parseFile). sideId 'new' adds
+// an incoming rally (garrison job only). Nothing else in the job changes. It's saved like any edit,
+// so a conflict with another window is handled the same way. Returns the side's label, or null if
+// that side no longer exists.
+export function importSide(sideId, { label, setup }) {
+  let key;
+  if (sideId === 'new' && JOB === 'garrison') {
+    const t = addThreat(importedSetup(setup, { name: label }, 'rally'), label);
+    key = sideKey(JOB, t.id);
+  } else {
+    key = sideKey(JOB, sideId);
+    if (!key) return null;
+    setSide(key, importedSetup(setup, sideAt(key), roleOfKey(key)));
+    save();
+  }
+  sideListeners.forEach(fn => fn(key));
+  return sideLabel(key);
 }
 
 // Like applySidePatch, for changes a merge can't express (such as clearing row tiers). `edit` gets

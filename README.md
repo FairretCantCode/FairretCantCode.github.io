@@ -299,6 +299,15 @@ part. You choose the filename. In desktop Chrome, Edge and similar browsers the 
 opens, so you also choose the folder. Other browsers don't let websites choose a folder, so their
 download settings decide where the file goes (`js/save-file.js`).
 
+**Exporting one side:** choose it under Settings → Export. The file has only that side and the custom
+heroes it uses. The other side, fight rules and waves aren't in it.
+
+**Importing one side:** any export works. With a full export, choose "One side only", then the side
+in the file and the side it replaces. A garrison page can also add a rally as a new incoming one.
+Nothing else in the job changes (`importSide()` in `js/state.js`). If the side had the other job in
+the file, capacity and territory stay as they are. A custom hero you already have under the same
+name is kept unless you tick the box to replace it, because heroes are shared by every side.
+
 **Import** checks the whole file, shows what's in it, and lets you choose Rally, Garrison and
 custom heroes. The other page's job is never ticked for you. A job is replaced completely. Custom
 heroes are added or replaced by name, and the others are kept. Files from the old app only have the

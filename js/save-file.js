@@ -29,11 +29,13 @@ function rememberName(name) {
 
 // Returns { status: 'saved' | 'downloading' | 'cancelled', name? }. Throws if writing fails.
 // 'saved' = fully written. 'downloading' = handed to the browser (a page can't see the result).
-// env is only for tests.
+// env.suggested: a name to offer instead of the last one used. env.remember: false = don't offer
+// this name next time. The rest of env is only for tests.
 export async function saveTextFile(text, env = {}) {
   const picker = 'picker' in env ? env.picker : globalThis.showSaveFilePicker?.bind(globalThis);
   const askName = env.askName || askNameDialog;
   const download = env.download || startDownload;
+  const keep = name => { if (env.remember !== false) rememberName(name); };
   const suggested = env.suggested ? cleanFileName(env.suggested) : storedName();
 
   if (picker) {
@@ -59,7 +61,7 @@ export async function saveTextFile(text, env = {}) {
         try { await out.abort?.(); } catch {}
         throw e;
       }
-      rememberName(cleanFileName(handle.name, suggested));
+      keep(cleanFileName(handle.name, suggested));
       return { status: 'saved', name: handle.name };
     }
   }
@@ -68,7 +70,7 @@ export async function saveTextFile(text, env = {}) {
   if (typed == null) return { status: 'cancelled' };
   const name = cleanFileName(typed, suggested);
   download(text, name);
-  rememberName(name);
+  keep(name);
   return { status: 'downloading', name };
 }
 

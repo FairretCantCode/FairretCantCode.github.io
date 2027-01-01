@@ -256,6 +256,7 @@ button.gain.best { border-color: var(--gold); color: var(--gold); font-weight: 6
 .notice { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding: 10px var(--pad); background: var(--surf2); border-bottom: 1px solid var(--warn); overflow-wrap: anywhere; }
 .card { min-width: 0; margin: 16px 0; padding: 16px; background: var(--surf); border-radius: 10px; }
 .card.highlight { border: 1px solid var(--gold); }
+[data-import-one] .actionbar { margin-top: 12px; }
 .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); z-index: 9; width: max-content; max-width: min(90vw, 640px); padding: 10px 14px; background: var(--surf2); border: 1px solid var(--gold); border-radius: var(--r); overflow-wrap: anywhere; }
 .progress { height: 4px; margin: 12px 0; background: var(--surf2); border-radius: 2px; overflow: hidden; }
 .progress > div { width: 0; height: 100%; background: var(--gold); transition: width .1s; }

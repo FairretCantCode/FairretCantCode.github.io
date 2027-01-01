@@ -4,12 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Garrison · FairretCantCode's Kingshot Rally Calculator</title>
-  <link rel="stylesheet" href="styles.css?v=fb3d869121">
+  <link rel="stylesheet" href="styles.css?v=f8bff35efb">
   <link rel="stylesheet" href="ocr.css?v=7ff8d46c54" data-ocr-css>
   <!-- Made by scripts/version_files.mjs. Run it after changing any script or stylesheet. -->
   <script type="importmap" id="versions">
   { "imports": {
-    "./js/app.js": "./js/app.js?v=8d0141371f",
+    "./js/app.js": "./js/app.js?v=f7dc5c1ee4",
     "./js/army.js": "./js/army.js?v=b48956a1f4",
     "./js/badge-refs.js": "./js/badge-refs.js?v=7373c539d6",
     "./js/casualties.js": "./js/casualties.js?v=d15b4984fa",
@@ -21,7 +21,7 @@
     "./js/hero-refs.js": "./js/hero-refs.js?v=a5520206b6",
     "./js/heroes-data.js": "./js/heroes-data.js?v=dc1d4c5757",
     "./js/job.js": "./js/job.js?v=f200b9614a",
-    "./js/migrate.js": "./js/migrate.js?v=9ab3fcf38e",
+    "./js/migrate.js": "./js/migrate.js?v=8270b6b4ed",
     "./js/min-stats.js": "./js/min-stats.js?v=b7c50d2bf3",
     "./js/numfmt.js": "./js/numfmt.js?v=ce821992d7",
     "./js/objectives.js": "./js/objectives.js?v=8e3a33a860",
@@ -36,19 +36,19 @@
     "./js/pets.js": "./js/pets.js?v=bde52f809b",
     "./js/player-stats.js": "./js/player-stats.js?v=911f66fe30",
     "./js/presets.js": "./js/presets.js?v=e2d1674db4",
-    "./js/roles.js": "./js/roles.js?v=ecf910cd1a",
+    "./js/roles.js": "./js/roles.js?v=cdb06c58ef",
     "./js/roster.js": "./js/roster.js?v=4175a71923",
-    "./js/save-file.js": "./js/save-file.js?v=7fbabd551a",
+    "./js/save-file.js": "./js/save-file.js?v=fc929369ef",
     "./js/scenarios.js": "./js/scenarios.js?v=2f251ba870",
     "./js/side-upgrade.js": "./js/side-upgrade.js?v=adba082803",
     "./js/skill-rule.js": "./js/skill-rule.js?v=47a96153a5",
     "./js/solver.js": "./js/solver.js?v=8101ef5dce",
     "./js/stat-impact.js": "./js/stat-impact.js?v=727a5fcbe3",
-    "./js/state.js": "./js/state.js?v=dc664f32b8",
+    "./js/state.js": "./js/state.js?v=d79a87a635",
     "./js/storage.js": "./js/storage.js?v=3dfe6dc686",
     "./js/ui-troops.js": "./js/ui-troops.js?v=0259206623",
     "./js/ui/chain.js": "./js/ui/chain.js?v=6d69e02fad",
-    "./js/ui/data.js": "./js/ui/data.js?v=d9a99f0d15",
+    "./js/ui/data.js": "./js/ui/data.js?v=4a7a95eb14",
     "./js/ui/database.js": "./js/ui/database.js?v=f4ac8c572c",
     "./js/ui/dom.js": "./js/ui/dom.js?v=e9c1995be8",
     "./js/ui/ocr-panel.js": "./js/ui/ocr-panel.js?v=a7f55af703",
@@ -79,7 +79,8 @@
         <label class="field">Fatigue <small class="muted">−0.01% damage a round, unconfirmed</small> <input type="checkbox" id="opt-fatigue"></label>
         <h2>Your data</h2>
         <div class="menu-actions">
-          <button id="btn-export">Export both setups</button>
+          <label class="field">Export <select id="export-what"></select></label>
+          <button id="btn-export">Export…</button>
           <label class="btnlike">Import…<input type="file" id="btn-import" class="visually-hidden" accept=".json"></label>
           <button class="danger" id="btn-reset">Reset Garrison…</button>
         </div>
@@ -119,6 +120,6 @@
         .then(() => location.reload());
     });
   </script>
-  <script type="module" src="js/app.js?v=8d0141371f"></script>
+  <script type="module" src="js/app.js?v=f7dc5c1ee4"></script>
 </body>
 </html>

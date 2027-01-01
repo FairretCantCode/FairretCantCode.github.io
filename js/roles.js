@@ -36,6 +36,14 @@ export function copySetup(from, to, role) {
   return out;
 }
 
+// One side from a file, into a slot that plays `role`. The slot keeps its name. In the same role
+// everything else comes from the file, the territory setting included. Otherwise it's copySetup.
+export function importedSetup(from, to, role) {
+  const out = copySetup(from, to, role);
+  if (from.role === role) out.territory = role === 'garrison' && !!from.territory;
+  return out;
+}
+
 // ---------- merge a partial update into a side ----------
 const isObj = v => v != null && typeof v === 'object' && !Array.isArray(v);
 const blank = v => v == null || (typeof v === 'string' && v.trim() === '') || (typeof v === 'number' && !Number.isFinite(v));
